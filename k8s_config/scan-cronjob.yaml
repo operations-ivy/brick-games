@@ -40,6 +40,22 @@ spec:
             seccompProfile:
               type: RuntimeDefault
           initContainers:
+          # The drive's markers first: without them the drive is away (or a
+          # dead mount) and a scan would see no games. Stop, change nothing.
+          - name: drive-mounted
+            image: whitepatrick/brick-games
+            imagePullPolicy: IfNotPresent
+            command: ["sh", "-c", "cat /roms/.brick-mounted /library/.brick-mounted >/dev/null || { echo 'brick2000 /extra not mounted: no scan' >&2; exit 1; }"]
+            volumeMounts:
+            - {name: roms, mountPath: /roms, readOnly: true}
+            - {name: library, mountPath: /library, readOnly: true}
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: {drop: ["ALL"]}
+            resources:
+              requests: {cpu: 10m, memory: 16Mi}
+              limits: {cpu: 100m, memory: 32Mi}
           # The drive is exFAT, mounted for uid 1000 only, so the app runs as 1000;
           # until 0.7.0 it ran as 65532, and this gives the data volume's files to
           # 1000 (a no-op once they are).
