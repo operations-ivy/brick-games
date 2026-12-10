@@ -43,7 +43,7 @@ import brick_observe
 import yaml
 from PIL import Image
 
-from . import guides, library, manuals, ratings, sources, strategy
+from . import guides, library, manuals, prune, ratings, sources, strategy
 
 log = brick_observe.get_logger(__name__)
 SYSTEMS_FILE = Path(__file__).with_name("systems.yaml")
@@ -88,6 +88,8 @@ class Stats:
         self.guides: dict[str, int] = {}  # result -> systems (guides.RESULTS)
         self.strategy: dict[str, int] = {}  # result -> games ranked 80+ (strategy.RESULTS)
         self.grades: dict[str, int] = {}  # grade -> games with a kept guide
+        self.prune: dict[str, int] = {}  # result -> games (prune.RESULTS)
+        self.pruned: dict[str, int] = {}  # system -> games pruned in the run
 
     def fetched(self, result: str) -> None:
         self.fetches[result] += 1
@@ -334,7 +336,7 @@ def add_manuals(games: list[dict], system: dict, shelf: manuals.Manuals, folders
 
 def scan_system(root: Path, media: Path, lib: Path, system: dict, fbneo: tuple[dict, dict], stats: Stats,
                 rater: ratings.Ratings, shelf: manuals.Manuals, guide: guides.Guides, downloads: Downloads,
-                listings: Path | None = None) -> list[dict]:
+                listings: Path | None = None, pruner: prune.Pruner | None = None) -> list[dict]:
     titles, parents = fbneo if system.get("arcade") else ({}, {})
     files = find_files(root, system)
     games = group(files, system, titles, parents)
@@ -367,6 +369,8 @@ def scan_system(root: Path, media: Path, lib: Path, system: dict, fbneo: tuple[d
         for kind in sources.KINDS:
             cands = sources.lookup(index, name) if (index := indexes.get(kind)) else None
             jobs.append((game, kind, sources.best(cands) if cands else None))
+    if pruner is not None:  # games whose ROMs are gone, once they've been gone long enough
+        pruner.system(folders, set(folder_of))
     folders.save()  # before any download: a folder is recorded before it holds anything
     with cf.ThreadPoolExecutor(WORKERS) as pool:
         futures = {pool.submit(get_art, media, system, kind, thumb, game["id"],
@@ -415,7 +419,8 @@ class NoDrive(RuntimeError):
 
 def scan(root: Path, data: Path, lib: Path, stats: Stats | None = None, rater: ratings.Ratings | None = None,
          shelf: manuals.Manuals | None = None, guide: guides.Guides | None = None,
-         downloads: Downloads | None = None, walkthroughs: strategy.Strategy | None = None) -> dict:
+         downloads: Downloads | None = None, walkthroughs: strategy.Strategy | None = None,
+         pruner: prune.Pruner | None = None) -> dict:
     if not library.on_drive(lib, root):
         raise NoDrive(f"{lib} is missing or not on the drive {root} is on; the catalog is left as it was")
     stats = stats or Stats()
@@ -424,6 +429,7 @@ def scan(root: Path, data: Path, lib: Path, stats: Stats | None = None, rater: r
     guide = guide or guides.Guides(data)
     downloads = downloads or Downloads()
     walkthroughs = walkthroughs or strategy.Strategy(data, lib)
+    pruner = pruner or prune.Pruner(root, data, lib, ART_FORMAT)
     config = load_systems()
     media = data / "media"
     media.mkdir(parents=True, exist_ok=True)
@@ -435,7 +441,7 @@ def scan(root: Path, data: Path, lib: Path, stats: Stats | None = None, rater: r
     games, systems = [], []
     for system in config["systems"]:
         found = scan_system(root, media, lib, system, fbneo, stats, rater, shelf, guide, downloads,
-                            data / "sources")
+                            data / "sources", pruner)
         games += found
         if found:
             systems.append({k: system[k] for k in ("id", "name", "devices", "exts")}
@@ -446,6 +452,8 @@ def scan(root: Path, data: Path, lib: Path, stats: Stats | None = None, rater: r
     stats.ratings = rater.results
     stats.manuals = shelf.results
     stats.guides = guide.results
+    pruner.save()
+    stats.prune, stats.pruned = pruner.results, pruner.pruned
     catalog = {"generated": int(time.time()), "devices": config["devices"], "systems": systems, "games": games}
     if unchanged(data / "catalog.json", catalog):
         # Left alone, so its ETag stays and browsers keep their copy.
