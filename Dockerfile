@@ -6,7 +6,7 @@
 # The base is pinned by digest (the same as presto's) and dependencies come
 # from poetry.lock. Bump the base deliberately, with the digest from:
 #   docker buildx imagetools inspect python:3.11-slim-bookworm
-ARG PYTHON=python:3.11-slim-bookworm@sha256:a36c24f9cbdf4fd0f52d67f0823eeac19c2028c637cecc392d97f980d4fec56b
+ARG PYTHON=python:3.11-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd5840f0fba34858bb34dd362d1
 
 FROM ${PYTHON} AS deps
 ARG POETRY_VERSION=2.1.2
