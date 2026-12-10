@@ -70,6 +70,9 @@ class Pruner:
             return json.loads(self.path.read_text())
         except FileNotFoundError:
             return {}
+        except ValueError as e:  # corrupt: the counts start over, which only delays a removal
+            log.warning("prune counts unreadable; starting over", file=str(self.path), error=str(e))
+            return {}
 
     def _last_catalog(self) -> dict[str, list[str]]:
         try:

@@ -8,6 +8,8 @@ import pytest
 
 from brick_games import library, prune
 
+ALL = {f"{n:02d}" for n in range(20)}  # the fixture's games
+
 
 @pytest.fixture
 def shelf(tmp_path):
@@ -57,12 +59,10 @@ def night(data, lib, found: set[str]) -> prune.Pruner:
     return pruner
 
 
-ALL = {f"{n:02d}" for n in range(20)}
-
 
 def leftovers(data, lib, game_id: str) -> list[str]:
     paths = [p for p in (*data.rglob(f"{game_id}.*"), lib / "nes" / "media" / f"Game {game_id}") if p.exists()]
-    return sorted(str(p.relative_to(p.parents[2])) for p in paths)
+    return sorted(str(p.relative_to(data.parent)) for p in paths)
 
 
 def test_a_game_gone_three_nights_is_cleaned_up_and_its_save_stays(shelf):
@@ -103,7 +103,7 @@ def test_many_vanishing_at_once_wait_a_week(shelf):
     cut = {f"{n:02d}" for n in range(10)}  # half the system in one night
     delete_roms(roms, cut)
     for n in range(1, prune.BULK_NIGHTS):
-        assert night(data, lib, ALL - cut).results == {"pruned": 0, "waiting": 10, "held": 0, "kept": 0}, n
+        assert night(data, lib, ALL - cut).results == {"pruned": 0, "waiting": 10, "held": 0, "kept": 0}
     assert night(data, lib, ALL - cut).results["pruned"] == 10
     assert set(library.read_index(lib, "nes")) == ALL - cut
 

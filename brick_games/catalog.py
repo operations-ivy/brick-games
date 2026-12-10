@@ -419,7 +419,8 @@ class NoDrive(RuntimeError):
 
 def scan(root: Path, data: Path, lib: Path, stats: Stats | None = None, rater: ratings.Ratings | None = None,
          shelf: manuals.Manuals | None = None, guide: guides.Guides | None = None,
-         downloads: Downloads | None = None, walkthroughs: strategy.Strategy | None = None) -> dict:
+         downloads: Downloads | None = None, walkthroughs: strategy.Strategy | None = None,
+         pruner: prune.Pruner | None = None) -> dict:
     if not library.on_drive(lib, root):
         raise NoDrive(f"{lib} is missing or not on the drive {root} is on; the catalog is left as it was")
     stats = stats or Stats()
@@ -428,7 +429,7 @@ def scan(root: Path, data: Path, lib: Path, stats: Stats | None = None, rater: r
     guide = guide or guides.Guides(data)
     downloads = downloads or Downloads()
     walkthroughs = walkthroughs or strategy.Strategy(data, lib)
-    pruner = prune.Pruner(root, data, lib, ART_FORMAT)
+    pruner = pruner or prune.Pruner(root, data, lib, ART_FORMAT)
     config = load_systems()
     media = data / "media"
     media.mkdir(parents=True, exist_ok=True)
@@ -452,7 +453,7 @@ def scan(root: Path, data: Path, lib: Path, stats: Stats | None = None, rater: r
     stats.manuals = shelf.results
     stats.guides = guide.results
     pruner.save()
-    stats.prune, stats.pruned = dict(pruner.results), dict(pruner.pruned)
+    stats.prune, stats.pruned = pruner.results, pruner.pruned
     catalog = {"generated": int(time.time()), "devices": config["devices"], "systems": systems, "games": games}
     if unchanged(data / "catalog.json", catalog):
         # Left alone, so its ETag stays and browsers keep their copy.
