@@ -56,10 +56,20 @@ spec:
         resources:
           requests: {cpu: 20m, memory: 64Mi}
           limits: {cpu: 500m, memory: 256Mi}
+        # Alive: it answers, and the drive's marker reads. A drive unplugged and
+        # back leaves this pod a dead mount: restart it onto the new one
+        # (homelab-context docs/stability.md, workstream 2).
         livenessProbe:
-          httpGet: {path: /health, port: http}
+          exec:
+            command:
+            - sh
+            - -c
+            - >-
+              cat /library/.brick-mounted >/dev/null &&
+              python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=5)"
           initialDelaySeconds: 30
-          periodSeconds: 20
+          periodSeconds: 30
+          timeoutSeconds: 10
         readinessProbe:
           httpGet: {path: /health, port: http}
           periodSeconds: 10
