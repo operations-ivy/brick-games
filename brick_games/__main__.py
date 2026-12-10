@@ -43,6 +43,11 @@ def publish(run, stats) -> None:
                   {"result": result})
     for grade, value in stats.grades.items():
         run.gauge("games_guide_grades", "Games with a local guide, by its grade", value, {"grade": grade})
+    for result, value in stats.prune.items():
+        run.gauge("games_prune", "Games whose ROMs are gone, in the run: pruned, waiting or held (prune.py)",
+                  value, {"result": result})
+    for system, value in stats.pruned.items():
+        run.gauge("games_pruned", "Games pruned in the run, by system", value, {"system": system})
 
 
 def run_web(data: Path, lib: Path) -> None:

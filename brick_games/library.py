@@ -90,8 +90,15 @@ class Folders:
             self._taken.add(name.casefold())
         return self.base / "media" / name
 
+    def forget(self, game_id: str) -> str:
+        """Drop a game whose ROM is gone (prune.py): its name is free again.
+        Its folder is the caller's to remove."""
+        name = self.index.pop(game_id)
+        self._taken.discard(name.casefold())
+        return name
+
     def save(self) -> None:
-        """Write media.json if a folder was assigned (whole, then renamed in)."""
+        """Write media.json if a folder was assigned or forgotten (whole, then renamed in)."""
         if self.index == self._saved:
             return
         self.base.mkdir(parents=True, exist_ok=True)
