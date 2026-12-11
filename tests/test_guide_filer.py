@@ -39,7 +39,7 @@ def test_watching_files_a_guide_and_leaves_the_rest(tmp_path, monkeypatch):
 
     def fake_upload(path, game, host=None):
         sent.append((path.read_text(), game["id"]))
-        return f"/extra/brick-games/{game['folder']}/guide-gamefaqs.txt"
+        return f"/srv/extra/brick-games/{game['folder']}/guide-gamefaqs.txt"
 
     monkeypatch.setattr(guide_filer, "upload", fake_upload)
     (tmp_path / "Chrono Trigger - Guide and Walkthrough - GameFAQs.txt").write_text("Chrono Trigger FAQ\n=====\n")

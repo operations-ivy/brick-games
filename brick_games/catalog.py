@@ -21,7 +21,7 @@ and the catalog names it with `?v=<its content hash>`, so browsers cache it
 for a year and still see a changed picture as a new URL. A source that can't
 be reached only stops new downloads: the art already kept is still listed
 (on 2026-11-20 thumbnails.libretro.com went empty and the catalog lost every
-picture). The scan won't run without the drive (library.on_drive).
+picture). The scan won't run without both disks' markers (library.on_drive).
 The catalog is written whole, then renamed into place: the web app never reads
 half a file.
 """
@@ -414,7 +414,7 @@ def unchanged(path: Path, catalog: dict) -> bool:
 
 
 class NoDrive(RuntimeError):
-    """The library isn't on the drive the ROMs are on: the scan doesn't run."""
+    """The library or the ROMs aren't mounted (no marker): the scan doesn't run."""
 
 
 def scan(root: Path, data: Path, lib: Path, stats: Stats | None = None, rater: ratings.Ratings | None = None,
@@ -422,7 +422,7 @@ def scan(root: Path, data: Path, lib: Path, stats: Stats | None = None, rater: r
          downloads: Downloads | None = None, walkthroughs: strategy.Strategy | None = None,
          pruner: prune.Pruner | None = None) -> dict:
     if not library.on_drive(lib, root):
-        raise NoDrive(f"{lib} is missing or not on the drive {root} is on; the catalog is left as it was")
+        raise NoDrive(f"{lib} or {root} has no {library.MOUNTED}: a disk is missing; the catalog is left as it was")
     stats = stats or Stats()
     rater = rater or ratings.Ratings(data)
     shelf = shelf or manuals.Manuals(data / "media")

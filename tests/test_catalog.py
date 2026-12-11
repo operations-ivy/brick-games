@@ -136,10 +136,12 @@ def offline(monkeypatch):
 
 
 def dirs(tmp_path):
-    """roms, data and the library (on one filesystem, as on the drive)."""
+    """roms, data and the library, each disk showing its mount marker."""
     roms, data, lib = tmp_path / "roms", tmp_path / "data", tmp_path / "library"
     make_tree(roms)
     lib.mkdir()
+    for disk in (roms, lib):
+        (disk / library.MOUNTED).touch()
     return roms, data, lib
 
 
@@ -279,12 +281,14 @@ def test_a_rate_limit_defers_the_rest_of_the_downloads(tmp_path, monkeypatch):
     assert len(calls) == 1 and downloads.limited
 
 
-def test_the_scan_needs_the_drive(tmp_path, offline):
-    roms, data, lib = dirs(tmp_path)
-    lib.rmdir()
-    with pytest.raises(catalog.NoDrive):
-        catalog.scan(roms, data, lib)
-    assert not (data / "catalog.json").exists()
+def test_the_scan_needs_both_disks(tmp_path, offline):
+    for missing in ("library", "roms"):
+        roms, data, lib = dirs(tmp_path / missing)
+        # a missing disk leaves its folder without the marker
+        (tmp_path / missing / missing / library.MOUNTED).unlink()
+        with pytest.raises(catalog.NoDrive):
+            catalog.scan(roms, data, lib)
+        assert not (data / "catalog.json").exists()
 
 
 def test_web_serves_page_catalog_and_media_only(server):

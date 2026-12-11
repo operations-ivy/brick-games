@@ -14,8 +14,8 @@ and save it as text; this files it.
 A saved .txt is matched to a wanted game by its name (GameFAQs' file names
 start with the game's title; the system's name, when it's in the file name,
 settles a title two systems share; otherwise you're asked). It's copied
-over ssh to brick2000's library as
-/extra/brick-games/<system>/media/<Title>/guide-gamefaqs.txt (an older one
+over ssh to bricktop's library as
+/srv/extra/brick-games/<system>/media/<Title>/guide-gamefaqs.txt (an older one
 is kept beside it, dated), and your copy moves to ~/Downloads/filed/. The
 next scan indexes it (strategy.py): searchable on the page and by the
 game-guide skill, whatever the game's rank.
@@ -35,8 +35,8 @@ import urllib.request
 from pathlib import Path, PurePosixPath
 
 SERVER = "https://games.brick.nozdormu.cloud"
-HOST = "brick2000"
-LIBRARY = "/extra/brick-games"
+HOST = "bricktop"
+LIBRARY = "/srv/extra/brick-games"
 HAND_SAVED = "guide-gamefaqs.txt"
 POLL = 2.0
 ROMAN = {"ii": "2", "iii": "3", "iv": "4", "v": "5", "vi": "6", "vii": "7", "viii": "8"}
@@ -93,8 +93,8 @@ def looks_like_text(path: Path) -> bool:
 
 
 def upload(path: Path, game: dict, host: str = HOST) -> str:
-    """Copy the file to the game's library folder on brick2000; its path there."""
-    folder = PurePosixPath(LIBRARY, game["folder"])  # a path on brick2000, not here
+    """Copy the file to the game's library folder on bricktop; its path there."""
+    folder = PurePosixPath(LIBRARY, game["folder"])  # a path on bricktop, not here
     dest = str(folder / HAND_SAVED)
     q = shlex.quote(dest)
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -154,7 +154,7 @@ def watch(downloads: Path, games: list[dict], once: bool) -> None:
                 file_one(path, games, done=done)
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
                 print(f"failed  {path.name}: {e}", file=sys.stderr)
-                seen.discard(path)  # tried again next poll: brick2000 may just be away
+                seen.discard(path)  # tried again next poll: bricktop may just be away
         if once:
             return
         time.sleep(POLL)

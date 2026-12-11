@@ -1,10 +1,10 @@
-# The page: serves catalog.json, the art cache and the manuals. On brick2000
+# The page: serves catalog.json, the art cache and the manuals. On bricktop
 # with the data volume (local-path, one node). Art comes only from the data
-# volume (NVMe); manuals from its manual cache, copied in from the library on
-# the drive the first time one is opened (cache.py). The drive is mounted
-# read-only at its root with HostToContainer, so a remount (the drive
-# unplugged and back) shows up without a restart; while it's away, art and
-# cached manuals still work and the rest answer 503.
+# volume (NVMe); manuals from its manual cache, copied in from the library
+# (/srv/extra/brick-games, bricktop's NVMe) the first time one is opened
+# (cache.py). /srv/extra is mounted read-only with HostToContainer, so a
+# remount under it shows up without a restart; while the library is away,
+# art and cached manuals still work and the rest answer 503.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -19,8 +19,11 @@ spec:
     metadata:
       labels: {app: brick-games-web}
     spec:
+      # bricktop: /srv/extra and the data volume (amd64, tainted; the image is multi-arch).
       nodeSelector:
-        chuck.io/storage-node: "true"
+        kubernetes.io/hostname: bricktop
+      tolerations:
+      - {key: chuck.io/amd64, operator: Equal, value: "true", effect: NoSchedule}
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:
@@ -29,7 +32,7 @@ spec:
         runAsGroup: 1000
         seccompProfile: {type: RuntimeDefault}
       initContainers:
-      # The drive is exFAT, mounted for uid 1000 only, so the app runs as 1000;
+      # /srv/extra is uid 1000's (exFAT, mounted for 1000 only, until 2026-12-10), so the app runs as 1000;
       # until 0.7.0 it ran as 65532, and this gives the data volume's files to
       # 1000 (a no-op once they are).
       - name: own-data
@@ -86,7 +89,7 @@ spec:
       - name: data
         persistentVolumeClaim: {claimName: games-data}
       - name: drive
-        hostPath: {path: /extra, type: Directory}
+        hostPath: {path: /srv/extra, type: Directory}
 ---
 apiVersion: v1
 kind: Service
