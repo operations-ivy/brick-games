@@ -281,14 +281,16 @@ def test_a_rate_limit_defers_the_rest_of_the_downloads(tmp_path, monkeypatch):
     assert len(calls) == 1 and downloads.limited
 
 
-def test_the_scan_needs_both_disks(tmp_path, offline):
-    for missing in ("library", "roms"):
-        roms, data, lib = dirs(tmp_path / missing)
-        # a missing disk leaves its folder without the marker
-        (tmp_path / missing / missing / library.MOUNTED).unlink()
-        with pytest.raises(catalog.NoDrive):
-            catalog.scan(roms, data, lib)
-        assert not (data / "catalog.json").exists()
+@pytest.mark.parametrize("missing", ["library", "roms", "no library folder"])
+def test_the_scan_needs_both_disks(tmp_path, offline, missing):
+    roms, data, lib = dirs(tmp_path)
+    if missing == "no library folder":
+        shutil.rmtree(lib)
+    else:  # a missing disk leaves its folder without the marker
+        ({"roms": roms, "library": lib}[missing] / library.MOUNTED).unlink()
+    with pytest.raises(catalog.NoDrive):
+        catalog.scan(roms, data, lib)
+    assert not (data / "catalog.json").exists()
 
 
 def test_web_serves_page_catalog_and_media_only(server):

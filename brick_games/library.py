@@ -27,6 +27,8 @@ from pathlib import Path
 import brick_observe
 
 log = brick_observe.get_logger(__name__)
+# Each disk's mount marker (homelab-context docs/stability.md): on_drive.
+MOUNTED = ".brick-mounted"
 ART_FILES = {"Named_Boxarts": "box.png", "Named_Titles": "title.png", "Named_Snaps": "snap.png"}
 MANUAL_FILE = "manual.pdf"
 INDEX_FILE = "media.json"
@@ -47,9 +49,6 @@ def safe_component(s: str, fallback: str = "untitled") -> str:
     if len(s) > MAX_NAME:
         s = s[:MAX_NAME].rstrip(". ")
     return s or fallback
-
-
-MOUNTED = ".brick-mounted"
 
 
 def on_drive(library: Path, roms: Path) -> bool:
