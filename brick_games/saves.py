@@ -33,7 +33,7 @@ RG476H share their saves, and the user decides whenever they disagree.
   referee's state: current version, each device's, the versions, the log)
   (slot10.json for the state track) and history/<sha256>.<srm|mcd|state>,
   every version by its content. Outside
-  /extra/games like media/: not in the Samba share or brick9000's ROM sync.
+  /srv/extra/games like media/: not in the Samba share or brick9000's ROM sync.
 """
 
 from __future__ import annotations

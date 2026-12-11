@@ -37,9 +37,13 @@ def test_a_game_keeps_its_folder_and_a_clash_gets_its_id(tmp_path):
     assert again.folder("cccccccccccccccc", "Tetris").name == "Tetris [cccccccc]"
 
 
-def test_the_library_must_be_on_the_drive(tmp_path):
+def test_both_disks_must_show_their_marker(tmp_path):
     roms, lib = tmp_path / "roms", tmp_path / "library"
     roms.mkdir()
-    assert not library.on_drive(lib, roms)  # not there: the drive isn't mounted
+    assert not library.on_drive(lib, roms)  # not there: its disk isn't mounted
     lib.mkdir()
+    assert not library.on_drive(lib, roms)  # an empty folder left by a missing disk
+    (lib / library.MOUNTED).touch()
+    assert not library.on_drive(lib, roms)  # the ROMs' disk still missing
+    (roms / library.MOUNTED).touch()
     assert library.on_drive(lib, roms)

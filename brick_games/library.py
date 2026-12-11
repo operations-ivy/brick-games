@@ -1,4 +1,4 @@
-"""The media library on brick2000's drive: /extra/brick-games, LIBRARY in the pods.
+"""The media library on bricktop: /srv/extra/brick-games, LIBRARY in the pods.
 
     <system>/media/<Title>/box.png      the originals, as libretro-thumbnails has them
     <system>/media/<Title>/title.png
@@ -6,8 +6,8 @@
     <system>/media/<Title>/manual.pdf   the game's manual (manuals.py)
     <system>/media.json                 game id -> its folder under media/
 
-It sits outside /extra/games on purpose: the Samba `games` share and
-brick9000's ROM sync only see /extra/games, so nothing here reaches the share
+It sits outside /srv/extra/games on purpose: the Samba `games` share and
+brick9000's ROM sync only see /srv/extra/games, so nothing here reaches the share
 or the handhelds. The library is the archive of record; the page is served
 from the cache on the NVMe data volume (catalog.py builds the art there,
 cache.py keeps the manuals people open).
@@ -27,6 +27,8 @@ from pathlib import Path
 import brick_observe
 
 log = brick_observe.get_logger(__name__)
+# Each disk's mount marker (homelab-context docs/stability.md): on_drive.
+MOUNTED = ".brick-mounted"
 ART_FILES = {"Named_Boxarts": "box.png", "Named_Titles": "title.png", "Named_Snaps": "snap.png"}
 MANUAL_FILE = "manual.pdf"
 INDEX_FILE = "media.json"
@@ -50,11 +52,13 @@ def safe_component(s: str, fallback: str = "untitled") -> str:
 
 
 def on_drive(library: Path, roms: Path) -> bool:
-    """The library is there and on the same filesystem as the ROMs: with the
-    drive unplugged, /extra is an empty folder on brick2000's own disk, and
-    nothing should be written there."""
+    """Both disks are there: the library and the ROMs each show their
+    .brick-mounted marker (homelab-context docs/stability.md). A missing disk
+    leaves an empty folder behind, with no marker, and nothing should be
+    written there. Not "the same filesystem" any more: since 2026-12-10 the
+    library is on bricktop's NVMe root and the ROMs on its ssd2."""
     try:
-        return library.is_dir() and library.stat().st_dev == roms.stat().st_dev
+        return all((folder / MOUNTED).is_file() for folder in (library, roms))
     except OSError:
         return False
 

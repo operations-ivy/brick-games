@@ -7,8 +7,8 @@ devices play each system (brick-k8s-config#108).
 
 ## How it works
 
-- **The scan** (`python -m brick_games scan`, a nightly CronJob on brick2000)
-  reads `/extra/games/roms` read-only. It looks only at file names, never
+- **The scan** (`python -m brick_games scan`, a nightly CronJob on bricktop)
+  reads `/srv/extra/games/roms` read-only. It looks only at file names, never
   contents. For each system in `brick_games/systems.yaml`, it keeps the files
   with the system's extensions and makes one entry per game: regions,
   revisions and formats of the same title fold together, discs are counted,
@@ -16,14 +16,14 @@ devices play each system (brick-k8s-config#108).
   sets aren't games and are left out. A dump named only by its disc
   (`Wii/Xenoblade Chronicles/SX4E01.wbfs`, Nintendont's `game.iso`) goes by
   its folder's name.
-- **The library** (`/extra/brick-games` on brick2000's drive, `library.py`)
+- **The library** (`/srv/extra/brick-games` on bricktop's NVMe, `library.py`)
   keeps every game's originals: `<system>/media/<Title>/box.png`,
   `title.png`, `snap.png` and `manual.pdf`, with `<system>/media.json`
   recording each game's folder (a game keeps it for good; a later game with
-  the same title gets `Title [<id>]`). It's outside `/extra/games` on purpose,
+  the same title gets `Title [<id>]`). It's outside `/srv/extra/games` on purpose,
   so the Samba `games` share and brick9000's ROM sync never see it and
   nothing reaches the handhelds. The scan writes it; the page only reads it.
-  `/extra/brick-games/<system>/` has room for more per system later (saves:
+  `/srv/extra/brick-games/<system>/` has room for more per system later (saves:
   brick-games#19).
 - **Art** comes from libretro's thumbnail repos on GitHub
   (`libretro-thumbnails/<System_Name>`: box art, title screen, screenshot;
@@ -121,7 +121,7 @@ devices play each system (brick-k8s-config#108).
   it watches `~/Downloads`: open a guide in the browser, save it as text, and
   it's matched to the game by its file name (the system's name settles a
   title two systems share; otherwise it asks), copied over ssh to the game's
-  folder on brick2000 as `guide-gamefaqs.txt` (an older one kept, dated) and
+  folder on bricktop as `guide-gamefaqs.txt` (an older one kept, dated) and
   moved to `~/Downloads/filed/`. Nothing downloads from GameFAQs.
 - **Save sync** (brick-games#19, the user, 2026-11-21): brick9000, the
   Retroid and the RG476H share their saves (`saves.py`). Battery saves
@@ -154,7 +154,7 @@ devices play each system (brick-k8s-config#108).
     game's details (the user: "present me with which version to keep"):
     until then the current version stays and no device is overwritten. The
     header shows how many games wait for a pick. No version is ever deleted.
-  - **Stored** in the library: `/extra/brick-games/<system>/saves/<Title>/`
+  - **Stored** in the library: `/srv/extra/brick-games/<system>/saves/<Title>/`
     (`state.json`, `slot10.json` for slot 10, and `history/` with every
     version by its SHA-256);
     outside the Samba share and brick9000's ROM sync. The topic is kept for
@@ -168,28 +168,29 @@ devices play each system (brick-k8s-config#108).
 - **The game details** close with CLOSE, Escape, or a click outside them.
 
 A scan that can't reach a source still lists every game and the art and
-manuals already kept: only new downloads wait. Without the drive (the library
-missing, or not on the ROMs' filesystem: `library.on_drive`) the scan fails
+manuals already kept: only new downloads wait. Without both disks (the library's or
+the ROMs' `.brick-mounted` marker missing: `library.on_drive`) the scan fails
 and leaves the catalog as it was. The catalog is written whole and then
 renamed into place.
 
 ## Caching
 
-Three tiers between the drive and a browser. The drive (a USB disk, exFAT)
-is slow to seek, can spin down and can be unplugged, so the page never waits
-on it for art and only once per manual.
+Three tiers between the library and a browser. It was a USB disk (exFAT) on
+brick2000 until 2026-12-10, slow to seek and sometimes away, so the page
+never waits on it for art and only once per manual; on bricktop's NVMe the
+rule stays.
 
 | Tier | Where | Holds | Filled by |
 | --- | --- | --- | --- |
-| Origin | the library, `/extra/brick-games` (drive) | every original: PNG art (2-3 GB), manuals (4.7 GB, up to ~9 GB) | the scan |
-| Hot | the data volume (brick2000's NVMe) | every picture as a small AVIF (`DATA/media`, ~150 MB); the manuals people open (`DATA/manual-cache`, at most `MANUAL_CACHE_MB`, 2 GiB, least recently opened dropped first) | the scan (art, rebuilt when an original is newer); the first request (a manual: copied whole, then served) |
+| Origin | the library, `/srv/extra/brick-games` (bricktop's NVMe) | every original: PNG art (2-3 GB), manuals (4.7 GB, up to ~9 GB) | the scan |
+| Hot | the data volume (bricktop's NVMe, local-path) | every picture as a small AVIF (`DATA/media`, ~150 MB); the manuals people open (`DATA/manual-cache`, at most `MANUAL_CACHE_MB`, 2 GiB, least recently opened dropped first) | the scan (art, rebuilt when an original is newer); the first request (a manual: copied whole, then served) |
 | Browser | each device | everything it has seen | versioned URLs, below |
 
 - **Art** is served only from NVMe; the catalog lists a picture only when its
   AVIF is there.
 - **A manual** is served from the manual cache, or copied in from the library
   first (`cache.py`). The copy keeps the original's mtime, so its ETag and
-  `?v=` don't change. With the drive offline, cached manuals still open and
+  `?v=` don't change. With the library offline, cached manuals still open and
   the rest answer `503` with `Retry-After`.
 - Left out on purpose: a shared HTTP cache in front (Varnish, Caddy's or
   Traefik's), since immutable URLs and the browser's cache already cover a
@@ -246,17 +247,18 @@ release bumps `version` in `pyproject.toml` and `newTag` in
 `build-branches` builds.
 
 - **Scan:** `brick-games-scan` CronJob, 03:30 every night, at most 4 hours, on
-  brick2000 (`chuck.io/storage-node`), with the ROMs as a read-only hostPath
-  and the library (`/extra/brick-games`) read-write. It pushes
+  bricktop (by hostname, past its amd64 taint), with the ROMs as a read-only hostPath
+  and the library (`/srv/extra/brick-games`) read-write. It pushes
   `games_catalog_*` (`with_rating` among them), `games_art_fetches`
   (`result`: ok, missing, error, deferred, built), `games_ratings_fetches`
   (`source`: igdb, rawg; `result`: fetched, cached, error, no_key; counts of
   systems) and `games_manual_fetches` (`result`: ok, cached, moved, deferred,
   skipped, error, none; counts of games) to the Pushgateway.
-- **Web:** `brick-games-web`, one replica on brick2000, with the data volume
-  (its caches) and the drive's root read-only with HostToContainer, so a
-  remounted drive shows up without a restart.
-- **uid 1000:** the drive is exFAT, mounted for uid 1000 only, so both pods
+- **Web:** `brick-games-web`, one replica on bricktop, with the data volume
+  (its caches) and `/srv/extra` read-only with HostToContainer, so a
+  remount under it shows up without a restart.
+- **uid 1000:** `/srv/extra` is uid 1000's (the exFAT drive before it was
+  mounted for 1000 only), so both pods
   run as 1000 (65532 until 0.7.0); an `own-data` init container gives the
   data volume's files to 1000 (a no-op once it has).
 - **Network:** default-deny. The scan reaches only DNS, traces, the
@@ -266,7 +268,7 @@ release bumps `version` in `pyproject.toml` and `newTag` in
 ## DOS games
 
 The 250 DOS games are in the catalog as their own system (`dos`, folder
-`/extra/games/roms/dos`, since 0.6.0), playing on brick9000 and the RG476H.
+`/srv/extra/games/roms/dos`, since 0.6.0), playing on brick9000 and the RG476H.
 
 brick9000 and the RG476H play DOS games with DOSBox Pure, one zip per game,
 and neither has a keyboard. `brick_games/dos.py` makes each zip start its game
@@ -279,11 +281,11 @@ with those DOSBox Pure settings (`cpu_cycles`, `mem_ems`, `run_input`).
 python3 -m brick_games.dos SRC DST   # SRC untouched; unlisted zips are copied unchanged
 ```
 
-On brick2000 (2026-11-16): `/extra/games/roms/dos` is the built set and
-`/extra/games/dos-original` the zips as they came. Games that came packed
+On bricktop (built 2026-11-16 on brick2000): `/srv/extra/games/roms/dos` is the built set and
+`/srv/extra/games/dos-original` the zips as they came. Games that came packed
 (floppy installers, split archives) were installed once into
-`/extra/games/dos-work/fixed/<name>/` and zipped from there: from other copies
-in `/extra/games/dos-collection`, with 7z, or by running the game's own
+`/srv/extra/games/dos-work/fixed/<name>/` and zipped from there: from other copies
+in `/srv/extra/games/dos-collection`, with 7z, or by running the game's own
 installer headless in DOSBox Pure. Every listed pick was booted headless in
 DOSBox Pure and checked from a screenshot.
 

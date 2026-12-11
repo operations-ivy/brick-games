@@ -1,5 +1,5 @@
 # The catalog, the art cache (every picture as a small AVIF, ~150 MB) and the
-# manual cache (at most MANUAL_CACHE_MB, 2 GiB) on brick2000's NVMe
+# manual cache (at most MANUAL_CACHE_MB, 2 GiB) on bricktop's NVMe
 # (local-path). The originals are in the library on the drive; all of this can
 # be rebuilt from it, but kept if the app is deleted: rebuilding takes a scan.
 apiVersion: v1

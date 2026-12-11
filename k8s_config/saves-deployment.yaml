@@ -1,8 +1,8 @@
 # The save sync (saves.py, saves_web.py): the referee and the API behind
 # games.brick.nozdormu.cloud/api/saves. One replica (one referee), on
-# brick2000: the saves live in the library on the drive (/extra/brick-games,
-# outside the Samba share and brick9000's ROM sync), the catalog is read from
-# the data volume. Runs as 1000: the drive is exFAT, mounted for 1000 only.
+# bricktop: the saves live in the library (/srv/extra/brick-games, bricktop's
+# NVMe, outside the Samba share and brick9000's ROM sync), the catalog is read
+# from the data volume. Runs as 1000: /srv/extra is uid 1000's.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -17,8 +17,11 @@ spec:
     metadata:
       labels: {app: brick-games-saves}
     spec:
+      # bricktop: /srv/extra and the data volume (amd64, tainted; the image is multi-arch).
       nodeSelector:
-        chuck.io/storage-node: "true"
+        kubernetes.io/hostname: bricktop
+      tolerations:
+      - {key: chuck.io/amd64, operator: Equal, value: "true", effect: NoSchedule}
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:
@@ -77,7 +80,7 @@ spec:
       - name: data
         persistentVolumeClaim: {claimName: games-data}
       - name: library
-        hostPath: {path: /extra/brick-games, type: Directory}
+        hostPath: {path: /srv/extra/brick-games, type: Directory}
 ---
 apiVersion: v1
 kind: Service

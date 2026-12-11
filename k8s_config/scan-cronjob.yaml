@@ -1,6 +1,6 @@
-# The nightly scan: reads brick2000's ROM tree (read-only, names only), fetches
+# The nightly scan: reads bricktop's ROM tree (read-only, names only), fetches
 # art from libretro's thumbnail repos on GitHub and manuals from the Internet
-# Archive into the library on the drive (/extra/brick-games: outside the Samba
+# Archive into the library (/srv/extra/brick-games: outside the Samba
 # share and brick9000's ROM sync), facts from libretro and ratings from IGDB
 # and RAWG, then writes catalog.json and the art cache on the data volume.
 # One run at a time; a run that can't reach a source still lists every game
@@ -28,9 +28,11 @@ spec:
             app: brick-games-scan
         spec:
           restartPolicy: Never
-          # The ROMs are on brick2000's USB drive, and so is the data volume.
+          # The ROMs (/srv/extra, bricktop) and the data volume are on bricktop.
           nodeSelector:
-            chuck.io/storage-node: "true"
+            kubernetes.io/hostname: bricktop
+          tolerations:
+          - {key: chuck.io/amd64, operator: Equal, value: "true", effect: NoSchedule}
           automountServiceAccountToken: false
           enableServiceLinks: false
           securityContext:
@@ -45,7 +47,7 @@ spec:
           - name: drive-mounted
             image: whitepatrick/brick-games
             imagePullPolicy: IfNotPresent
-            command: ["sh", "-c", "cat /roms/.brick-mounted /library/.brick-mounted >/dev/null || { echo 'brick2000 /extra not mounted: no scan' >&2; exit 1; }"]
+            command: ["sh", "-c", "cat /roms/.brick-mounted /library/.brick-mounted >/dev/null || { echo 'bricktop /srv/extra not mounted: no scan' >&2; exit 1; }"]
             volumeMounts:
             - {name: roms, mountPath: /roms, readOnly: true}
             - {name: library, mountPath: /library, readOnly: true}
@@ -109,9 +111,9 @@ spec:
               limits: {cpu: "1", memory: 1Gi}
           volumes:
           - name: roms
-            hostPath: {path: /extra/games/roms, type: Directory}
+            hostPath: {path: /srv/extra/games/roms, type: Directory}
           - name: library
-            hostPath: {path: /extra/brick-games, type: Directory}
+            hostPath: {path: /srv/extra/brick-games, type: Directory}
           - name: data
             persistentVolumeClaim: {claimName: games-data}
           - name: tmp
