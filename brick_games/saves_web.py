@@ -16,11 +16,23 @@ the agents and the page use, behind games.brick.nozdormu.cloud/api/saves.
     POST /api/saves/seen?device=        an agent's run finished (its last-sync time)
     GET  /health /metrics
 
+Playlists (playlists.py), behind games.brick.nozdormu.cloud/api/playlists:
+
+    GET  /api/playlists                 every playlist: its games' or playlists' ids, the mixes it's in
+    POST /api/playlists                 {"name", "kind": "system", "system"} or {"name", "kind": "mix"}
+    GET  /api/playlists/<id>            one playlist
+    GET  /api/playlists/<id>/flat       it flattened: {"systems": {system: {game_id: {...}}}, "missing"}
+    POST /api/playlists/<id>/games      {"add": [game ids], "remove": [...]}: a system playlist's games
+    POST /api/playlists/<id>/children   {"add": [playlist ids], "remove": [...]}: a mix's playlists
+    POST /api/playlists/<id>/rename     {"name"}
+    POST /api/playlists/<id>/delete     refused (409) while a mix holds it
+
 Each of a game's calls takes `track=slot10` for its state slot 10 (an upload
 also `core=`, the core that made it); without it, the in-game save.
 
 LAN only, like the page. Games come from the catalog the scan writes (DATA,
-read-only); saves live in the library (LIBRARY, read-write; saves.py).
+read-only); saves live in the library (LIBRARY, read-write; saves.py), and
+so do the playlists (LIBRARY/playlists, SQLite).
 """
 
 from __future__ import annotations
@@ -38,19 +50,38 @@ from urllib.parse import parse_qs, urlsplit
 import brick_observe
 import yaml
 from brick_observe import metrics as observe_metrics
-from prometheus_client import Counter, Gauge
+from prometheus_client import Counter, Gauge, Histogram
 
-from . import save_decode, saves
+from . import playlists, save_decode, saves
 
 log = brick_observe.get_logger(__name__)
 CONFIG_FILE = Path(__file__).with_name("saves.yaml")
 AGENT_FILE = Path(__file__).with_name("saves_agent.py")
+PLAYLIST = re.compile(r"^/api/playlists/(?P<id>[0-9]{1,9})(?:/(?P<what>flat|games|children|rename|delete))?$")
+MAX_PLAYLIST_EDIT = 2**20  # bytes of JSON: a system's every game id is well under this
+SNAPSHOT_EVERY = 3600  # seconds between checks for the day's playlists snapshot
 GAME = re.compile(r"^/api/saves/(?P<game>[0-9a-f]{16})(?:/(?P<what>upload|keep|[0-9a-f]{64}))?$")
 MAX_SAVE = 8 * 2**20  # bytes: the biggest battery saves and cards are well under this
 MAX_STATE = 32 * 2**20  # a state is the core's whole machine: PlayStation and N64 ones run to megabytes
 EVENTS = Counter("games_saves_events_total", "Save events, by type and the referee's outcome", ["type", "outcome"])
 CONFLICTS = Gauge("games_saves_conflicts", "Games whose saves wait for the user's pick")
 GAMES = Gauge("games_saves_games", "Games with at least one synced save")
+PLAYLISTS = Gauge("games_playlists", "Playlists, by kind (system or mix)", ["kind"])
+PLAYLIST_GAMES = Gauge("games_playlist_games", "Games held by system playlists, counted once per playlist")
+PLAYLIST_LINKS = Gauge("games_playlist_links", "Playlists held by mixes, counted once per mix")
+PLAYLIST_DB = Gauge("games_playlist_db_bytes", "The playlists database's size")
+PLAYLIST_EDITS = Counter("games_playlist_edits_total", "Playlist edits, by action and result "
+                         "(ok, invalid, refused, missing)", ["action", "result"])
+PLAYLIST_ITEMS = Counter("games_playlist_items_total", "Games and playlists asked to be added to or removed "
+                         "from playlists, in edits that went through", ["what", "change"])
+PLAYLIST_FLATTENS = Histogram("games_playlist_flatten_seconds", "How long flattening a playlist takes")
+PLAYLIST_FLAT_GAMES = Counter("games_playlist_flattened_games_total", "Games in flattened playlists, by whether "
+                              "the catalog still has them", ["result"])
+PLAYLIST_SNAPSHOTS = Counter("games_playlist_snapshots_total", "Daily playlist snapshot checks, by result "
+                             "(made, exists, error)", ["result"])
+PLAYLIST_LAST_SNAPSHOT = Gauge("games_playlist_last_snapshot_timestamp_seconds", "When the newest playlist "
+                               "snapshot was written")
+PLAYLIST_SNAPSHOT_BYTES = Gauge("games_playlist_snapshot_bytes", "The newest playlist snapshot's size")
 LAST_SYNC = Gauge("games_saves_last_sync_timestamp_seconds", "When each device's agent last finished", ["device"])
 
 
@@ -103,6 +134,7 @@ class Service:
         self.events = events
         self.referee = saves.Referee(self.store, self.catalog.games)
         self.config = yaml.safe_load(CONFIG_FILE.read_text())["devices"]
+        self.playlists = playlists.Store(lib)
         self.stop = threading.Event()
         self.last_sync: dict[str, float] = {}
 
@@ -112,7 +144,44 @@ class Service:
             self.gauges()
 
         threading.Thread(target=self.events.run, args=(handle, self.stop), daemon=True, name="referee").start()
+        threading.Thread(target=self.snapshots, daemon=True, name="playlist-snapshots").start()
         self.gauges()
+        self.playlist_gauges()
+
+    def snapshots(self) -> None:
+        """The playlists' daily consistent copy, for the nightly cold copy
+        (playlists.py). A failure is logged and tried again next hour."""
+        while not self.stop.is_set():
+            try:
+                made = self.playlists.snapshot()
+            except Exception as error:  # noqa: BLE001 - a snapshot never stops the service
+                PLAYLIST_SNAPSHOTS.labels("error").inc()
+                log.warning("playlists snapshot failed", error=repr(error), exc_info=True)
+            else:
+                PLAYLIST_SNAPSHOTS.labels("made" if made else "exists").inc()
+                if made:
+                    log.info("playlists snapshot", path=str(made))
+                if newest := self.playlists.newest_snapshot():
+                    stat = newest.stat()
+                    PLAYLIST_LAST_SNAPSHOT.set(stat.st_mtime)
+                    PLAYLIST_SNAPSHOT_BYTES.set(stat.st_size)
+            self.stop.wait(SNAPSHOT_EVERY)
+
+    def playlist_gauges(self) -> None:
+        every = self.playlists.all()
+        kinds = [playlist["kind"] for playlist in every]
+        for kind in (playlists.SYSTEM, playlists.MIX):
+            PLAYLISTS.labels(kind).set(kinds.count(kind))
+        PLAYLIST_GAMES.set(sum(len(playlist["games"]) for playlist in every))
+        PLAYLIST_LINKS.set(sum(len(playlist["children"]) for playlist in every))
+        PLAYLIST_DB.set(self.playlists.path.stat().st_size)
+
+    def flatten(self, playlist_id: int) -> dict:
+        with PLAYLIST_FLATTENS.time():
+            flat = self.playlists.flatten(playlist_id, self.catalog.games())
+        PLAYLIST_FLAT_GAMES.labels("found").inc(flat["games"])
+        PLAYLIST_FLAT_GAMES.labels("missing").inc(len(flat["missing"]))
+        return flat
 
     def gauges(self) -> None:
         states = self.store.states()
@@ -210,10 +279,12 @@ class Handler(BaseHTTPRequestHandler):
     def _dispatch(self, route) -> None:
         try:
             route()
-        except BadRequest as e:
-            self._json(400, {"error": str(e)})
-        except LookupError as e:
-            self._json(404, {"error": str(e).strip("'")})
+        except (BadRequest, playlists.Invalid) as error:
+            self._json(400, {"error": str(error)})
+        except playlists.Refused as error:
+            self._json(409, {"error": str(error)})
+        except LookupError as error:
+            self._json(404, {"error": str(error).strip("'")})
 
     def _get(self, path: str, q: dict[str, str]) -> None:
         if path in ("/health", "/ready"):
@@ -223,6 +294,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, body, kind)
         elif path == "/api/saves":
             self._json(200, self._summary())
+        elif path == "/api/playlists":
+            self._json(200, {"playlists": self.service.playlists.all()})
+        elif (route := PLAYLIST.match(path)) and route["what"] in (None, "flat"):
+            self._json(200, self._playlist_get(route))
         elif path == "/api/saves/config":
             self._json(200, self.service.config[self._device(q)])
         elif path == "/api/saves/agent.py":
@@ -257,6 +332,9 @@ class Handler(BaseHTTPRequestHandler):
                    {"Content-Disposition": f'attachment; filename="{name}"'})
 
     def _post(self, path: str, q: dict[str, str]) -> None:
+        if path == "/api/playlists" or path.startswith("/api/playlists/"):
+            self._json(200, self._counted_playlist_post(path))
+            return
         body = self._body(MAX_STATE if self._track(q) == saves.SLOT10 else MAX_SAVE)
         if path == "/api/saves/seen":
             device = self._device(q)
@@ -272,6 +350,89 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, self._keep(game, track, body))
         else:
             self._json(200, self._upload(game, track, self._device(q), body, q))
+
+    @staticmethod
+    def _edit(body: bytes) -> dict:
+        try:
+            edit = json.loads(body or b"{}")
+        except ValueError:
+            raise BadRequest("send JSON") from None
+        if not isinstance(edit, dict):
+            raise BadRequest("send a JSON object")
+        return edit
+
+    @staticmethod
+    def _game_ids(edit: dict, key: str) -> list[str]:
+        ids = edit.get(key, [])
+        if not isinstance(ids, list) or not all(isinstance(item, str) for item in ids):
+            raise BadRequest(f"{key} is a list of game ids")
+        return ids
+
+    @staticmethod
+    def _playlist_ids(edit: dict, key: str) -> list[int]:
+        ids = edit.get(key, [])
+        # bool is an int to isinstance: true isn't playlist 1
+        if not isinstance(ids, list) or not all(type(item) is int for item in ids):
+            raise BadRequest(f"{key} is a list of playlist ids")
+        return ids
+
+    def _playlist_get(self, route: re.Match) -> dict:
+        playlist_id = int(route["id"])
+        if route["what"] == "flat":
+            return self.service.flatten(playlist_id)
+        return self.service.playlists.get(playlist_id)
+
+    @staticmethod
+    def _outcome(error: Exception) -> str:
+        """An edit's result for games_playlist_edits_total."""
+        if isinstance(error, playlists.Refused):
+            return "refused"
+        return "missing" if isinstance(error, LookupError) else "invalid"
+
+    def _counted_playlist_post(self, path: str) -> dict:
+        """A playlist edit, counted by action and result (games_playlist_edits_total)."""
+        route = PLAYLIST.match(path)
+        action = "create" if path == "/api/playlists" else (route and route["what"]) or "unknown"
+        try:
+            edit = self._edit(self._body(MAX_PLAYLIST_EDIT))
+            answer = self._playlist_post(path, route, edit)
+        except (BadRequest, playlists.Invalid, playlists.Refused, LookupError) as error:
+            PLAYLIST_EDITS.labels(action, self._outcome(error)).inc()
+            raise
+        PLAYLIST_EDITS.labels(action, "ok").inc()
+        if action in ("games", "children"):
+            for change in ("add", "remove"):
+                PLAYLIST_ITEMS.labels(action, change).inc(len(edit.get(change, [])))
+        self.service.playlist_gauges()
+        log.info("playlist edited", action=action, playlist=answer.get("id", answer.get("deleted")))
+        return answer
+
+    def _playlist_post(self, path: str, route: re.Match | None, edit: dict) -> dict:
+        store = self.service.playlists
+        if path == "/api/playlists":
+            system = edit.get("system")
+            if edit.get("kind") == playlists.SYSTEM and system not in self._systems():
+                raise BadRequest("no such system in the catalog")
+            return store.create(edit.get("name"), edit.get("kind"), system)
+        if not route or route["what"] in (None, "flat"):
+            raise LookupError("not found")
+        playlist_id = int(route["id"])
+        match route["what"]:
+            case "rename":
+                return store.rename(playlist_id, edit.get("name"))
+            case "delete":
+                store.delete(playlist_id)
+                return {"deleted": playlist_id}
+            case "games":
+                games = self.service.catalog.games()
+                return store.edit_games(playlist_id, self._game_ids(edit, "add"), self._game_ids(edit, "remove"),
+                                        lambda game_id: games.get(game_id, {}).get("system"))
+            case _:
+                return store.edit_children(playlist_id, self._playlist_ids(edit, "add"),
+                                           self._playlist_ids(edit, "remove"))
+
+    def _systems(self) -> set[str]:
+        return {game["system"] for game in self.service.catalog.games().values()}
 
     def _keep(self, game: dict, track: str, body: bytes) -> dict:
         try:

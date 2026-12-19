@@ -1,5 +1,6 @@
 # The save sync (saves.py, saves_web.py): the referee and the API behind
-# games.brick.nozdormu.cloud/api/saves. One replica (one referee), on
+# games.brick.nozdormu.cloud/api/saves; and the playlists (playlists.py,
+# /api/playlists), in SQLite in the library. One replica (one referee), on
 # bricktop: the saves live in the library (/srv/extra/brick-games, bricktop's
 # NVMe, outside the Samba share and brick9000's ROM sync), the catalog is read
 # from the data volume. Runs as 1000: /srv/extra is uid 1000's.

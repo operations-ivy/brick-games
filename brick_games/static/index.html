@@ -121,12 +121,63 @@
   .saves details { margin-top: 6px; color: var(--dim); }
   .alert { font: 700 12px var(--pixel); letter-spacing: 1px; color: var(--red); border: 1px solid var(--red);
            border-radius: 6px; padding: 4px 8px; margin-left: 10px; cursor: pointer; background: none; }
+  [hidden] { display: none !important; }  /* over a display: set below (the pick bar, the rail) */
+  .title .elsewhere ~ .elsewhere { margin-left: 0; }  /* the first one pushes the group right */
+  /* Playlists (playlists.py, behind /api/playlists) */
+  .pl { padding: 18px; font-family: var(--mono); }
+  .pl h2 { margin: 0 90px 10px 0; font-size: 24px; }
+  .pl .kind { font: 700 12px var(--pixel); letter-spacing: 1px; color: var(--magenta); }
+  .pl table { border-collapse: collapse; width: 100%; margin: 6px 0 12px; font-size: 14px; }
+  .pl td { padding: 4px 10px 4px 0; vertical-align: top; }
+  .pl tr.row { cursor: pointer; } .pl tr.row:hover td { color: var(--cyan); }
+  .pl .new, .pl .rename { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+  .pl input[type=text] { font: 14px var(--mono); background: var(--void); color: var(--text); border: 1px solid var(--edge);
+                         border-radius: 6px; padding: 7px 9px; flex: 1 1 200px; min-width: 0; }
+  .pl button, .gpl button { padding: 5px 10px; font-size: 12px; }
+  .pl button.danger { color: var(--red); border-color: var(--red); }
+  .pl .err { color: var(--red); min-height: 1em; margin: 4px 0; }
+  .pl .flat { border: 1px solid var(--edge); border-radius: 6px; padding: 8px 10px; max-height: 40vh; overflow: auto; }
+  .pl .flat h4 { font: 700 13px var(--pixel); color: var(--cyan); margin: 8px 0 2px; }
+  .pl .from { color: var(--dim); font-size: 12px; }
+  .pl label { display: block; padding: 2px 0; } .pl label.off { color: var(--dim); }
+  .gpl label { display: inline-block; margin: 2px 14px 2px 0; font: 13px var(--mono); }
+  .card.in { border-color: var(--green); box-shadow: 0 0 12px color-mix(in srgb, var(--green) 55%, transparent); }
+  .card.in .meta::before { content: "✓ IN PLAYLIST"; display: block; font: 700 11px var(--pixel); color: var(--green); margin-bottom: 3px; }
+  #pickbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+             background: var(--panel); border-top: 1px solid var(--green); padding: 10px 16px; font: 14px var(--mono); }
+  #pickbar b { color: var(--green); }
+  body.picking main { padding-bottom: 80px; }
+  #pickbar .chip { margin: 0; }
+  #pickbar .gap { flex: 1; }
+  /* Big collections: smaller cards, an A-Z rail, the keyboard */
+  .card { scroll-margin-top: var(--head, 180px); }
+  body.dense .grid { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+  body.dense .meta { padding: 4px 6px 6px; }
+  body.dense .name { font-size: 12px; }
+  body.dense .sub { display: none; }
+  #rail { position: fixed; right: 2px; top: calc(var(--head, 180px) + 4px); bottom: 70px; z-index: 15; display: flex;
+          flex-direction: column; justify-content: space-between; max-height: 640px; }
+  #rail button { padding: 0 6px; font-size: 11px; line-height: 1.5; border: none; background: none; color: var(--cyan); box-shadow: none; }
+  #rail button:disabled { color: var(--edge); cursor: default; }
+  #rail button:not(:disabled):hover { color: var(--void); background: var(--cyan); }
+  body.railed main { padding-right: 30px; }
+  .pl .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 8px; margin: 8px 0;
+               max-height: 46vh; overflow: auto; }
+  .pl .tile { position: relative; background: var(--grid); border: 1px solid var(--edge); border-radius: 6px; overflow: hidden; }
+  .pl .tile img { width: 100%; aspect-ratio: 3 / 4; object-fit: contain; display: block; }
+  .pl .tile .none { aspect-ratio: 3 / 4; display: flex; align-items: center; justify-content: center; text-align: center;
+                    font-size: 11px; padding: 4px; color: var(--dim); }
+  .pl .tile .label { font-size: 11px; padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pl .tile button { position: absolute; top: 3px; right: 3px; padding: 0 5px; font-size: 12px; background: var(--void);
+                     color: var(--red); border-color: var(--red); }
 </style>
 </head>
 <body>
 <header>
   <div class="title"><h1>BRICK GAMES</h1><span class="count" id="count">loading…</span>
     <button class="alert" id="clash" hidden></button>
+    <button class="elsewhere" id="dense" title="Smaller cards: more games on the screen">SMALL CARDS</button>
+    <button class="elsewhere" id="lists" title="Playlists of games for the handhelds">PLAYLISTS</button>
     <a class="elsewhere" href="https://presto.brick.nozdormu.cloud/media/devices"
        title="Which movies and shows the handhelds and brick9000 hold">MEDIA PICKS</a></div>
   <div class="controls">
@@ -151,6 +202,8 @@
   <div class="empty" id="empty" hidden>No games match.</div>
   <button class="more" id="more" hidden>MORE</button>
 </main>
+<div id="rail" hidden></div>
+<div id="pickbar" hidden></div>
 <dialog id="dlg"></dialog>
 <script>
 "use strict";
@@ -240,6 +293,8 @@ function playable(g, device) {
 function filter() {
   const words = state.q.toLowerCase().split(/\s+/).filter(Boolean);
   matches = cat.games.filter((g) =>
+    (!picking || (g.system === picking.system &&
+                  (pickShow === "all" || pickedIds.has(g.id) === (pickShow === "in")))) &&
     (!state.system || g.system === state.system) &&
     (!state.device || playable(g, state.device)) &&
     (!state.genre || g.genre === state.genre) &&
@@ -260,7 +315,8 @@ function card(g) {
   const few = g.rank === null;
   const hint = few ? ` title="fewer than ${MIN_REVIEWS} reviews: not used for Best rated"` : "";
   const rated = s === null ? "" : ` · <span class="${tone(s)}${few ? " few" : ""}"${hint}>${s}</span>`;
-  return `<div class="card" tabindex="0" data-id="${esc(g.id)}"><div class="art">${art}</div>
+  const member = picking && pickedIds.has(g.id) ? " in" : "";
+  return `<div class="card${member}" tabindex="0" data-id="${esc(g.id)}"><div class="art">${art}</div>
     <div class="meta"><div class="name">${esc(g.title)}</div><div class="sub">${sub}${rated}</div></div></div>`;
 }
 
@@ -271,6 +327,8 @@ function render() {
   more();
   $("count").textContent = `${matches.length} of ${cat.games.length} games · ${cat.systems.length} systems`;
   $("empty").hidden = matches.length > 0;
+  rail();
+  if (picking) pickBar();
   writeHash();
 }
 
@@ -325,11 +383,13 @@ function open(id) {
       <h3>Plays on</h3><div class="plays">${plays}</div>
       ${manual}
       ${guides}${local}
+      <h3>Playlists</h3><div class="gpl" id="gpl">checking…</div>
       <h3>Saves</h3><div class="saves" id="saves">checking…</div>
       <h3>Files</h3><div class="files">${g.files.map(esc).join("\n")}</div></div></div>`;
   $("x").onclick = () => $("dlg").close();
   if (st) $("read").onclick = () => reader(g);
   if (!$("dlg").open) $("dlg").showModal();
+  gamePlaylists(g);
   showSaves(g);
 }
 
@@ -451,6 +511,267 @@ async function reader(g) {
   };
 }
 
+// Playlists (playlists.py, the saves service behind /api/playlists). A system playlist holds one system's
+// games, picked on the grid; a mix holds playlists (any number of one system's, other mixes), never itself.
+// Flattened, any playlist is {system: {game id: {...}}}, each game once.
+let lists = [], picking = null, pickedIds = new Set(), pickShow = "all";
+const BULK_CONFIRM = 50;  // adding or removing more than this many at once asks first
+async function plApi(path, body) {
+  const answer = await fetch(path, body === undefined ? {} : { method: "POST", body: JSON.stringify(body) });
+  const reply = await answer.json().catch(() => ({}));
+  if (!answer.ok) throw new Error(reply.error || `the playlists answered ${answer.status}`);
+  return reply;
+}
+async function loadLists() {
+  lists = (await plApi("/api/playlists")).playlists;
+  return lists;
+}
+const listById = (id) => lists.find((pl) => pl.id === id);
+const systemName = (id) => cat.bySystem[id]?.name || id;
+const kindName = (pl) => (pl.kind === "mix" ? "MIX" : systemName(pl.system));
+const contents = (pl) => (pl.kind === "mix" ? plural(pl.children.length, "playlist") : plural(pl.games.length, "game"));
+// Every playlist under one, itself included (as the server's walk: each once, so a loop can't hang it).
+function underOf(id) {
+  const seen = new Set(), todo = [id];
+  while (todo.length) {
+    const next = todo.pop();
+    if (seen.has(next)) continue;
+    seen.add(next);
+    todo.push(...(listById(next)?.children || []));
+  }
+  return seen;
+}
+function showError(error) { const box = $("plerr"); if (box) box.textContent = error.message; }
+
+async function playlistsView() {
+  try { await loadLists(); } catch (error) { lists = []; }
+  const systems = cat.systems.map((sys) => `<option value="${esc(sys.id)}">Games of ${esc(sys.name)}</option>`).join("");
+  const rows = lists.map((pl) => `<tr class="row" data-pl="${pl.id}"><td>${esc(pl.name)}</td><td class="kind">${esc(kindName(pl))}</td>
+      <td>${contents(pl)}</td><td class="from">${pl.parents.length ? "in " + pl.parents.map((id) => esc(listById(id)?.name)).join(", ") : ""}</td></tr>`).join("");
+  $("dlg").innerHTML = `<button class="close" id="x">CLOSE</button><div class="pl"><h2>PLAYLISTS</h2>
+    ${lists.length ? `<table>${rows}</table>` : `<p class="from">No playlists yet.</p>`}
+    <h3>NEW PLAYLIST</h3><div class="new"><input type="text" id="plname" placeholder="Name, e.g. SNES RPGs" maxlength="80">
+      <select id="plsys"><option value="">A mix of playlists</option>${systems}</select><button id="plmake">CREATE</button></div>
+    <p class="err" id="plerr"></p></div>`;
+  $("x").onclick = () => $("dlg").close();
+  $("dlg").querySelector("table")?.addEventListener("click", (event) => {
+    const row = event.target.closest("[data-pl]"); if (row) playlistView(Number(row.dataset.pl));
+  });
+  $("plmake").onclick = async () => {
+    const system = $("plsys").value;
+    try {
+      const made = await plApi("/api/playlists", system ? { name: $("plname").value, kind: "system", system }
+                                                         : { name: $("plname").value, kind: "mix" });
+      await loadLists();
+      playlistView(made.id);
+    } catch (error) { showError(error); }
+  };
+  if (!$("dlg").open) $("dlg").showModal();
+}
+
+async function playlistView(id) {
+  let pl, flat;
+  try {
+    await loadLists();
+    [pl, flat] = await Promise.all([plApi(`/api/playlists/${id}`), plApi(`/api/playlists/${id}/flat`)]);
+  } catch (error) { playlistsView(); return; }
+  const gameById = Object.fromEntries(cat.games.map((game) => [game.id, game]));
+  let body;
+  if (pl.kind === "system") {
+    const tiles = pl.games.map((gid) => { const game = gameById[gid];
+      const pic = game && (game.art.box || game.art.title || game.art.snap);
+      const title = game?.title || `${gid} (no longer in the catalog)`;
+      return `<div class="tile" title="${esc(title)}">${pic ? `<img loading="lazy" src="/media/${esc(pic)}" alt="">` : `<div class="none">${esc(title)}</div>`}
+        <div class="label">${esc(title)}</div><button data-drop="${esc(gid)}" title="Remove from the playlist">×</button></div>`; }).join("");
+    body = `<p><button id="plpick">PICK ${esc(systemName(pl.system).toUpperCase())} GAMES</button>
+      <span class="from">${plural(pl.games.length, "game")}</span></p>
+      ${tiles ? `<div class="tiles">${tiles}</div>` : `<p class="from">No games yet: pick them from the catalog.</p>`}`;
+  } else {
+    const rows = pl.children.map((cid) => { const child = listById(cid);
+      return `<tr><td>${esc(child?.name)}</td><td class="kind">${esc(child ? kindName(child) : "")}</td><td>${child ? contents(child) : ""}</td>
+        <td><button data-unlink="${cid}">REMOVE</button></td></tr>`; }).join("");
+    // A playlist that holds this mix (or is it) can't go in: the mix would be inside itself.
+    const offers = lists.filter((other) => !pl.children.includes(other.id)).map((other) => {
+      const loops = underOf(other.id).has(pl.id);
+      return `<label class="${loops ? "off" : ""}"><input type="checkbox" value="${other.id}" ${loops ? "disabled" : ""}>
+        ${esc(other.name)} <span class="from">${esc(kindName(other))} · ${contents(other)}${loops ? " · holds this mix" : ""}</span></label>`;
+    }).join("");
+    body = `${rows ? `<table>${rows}</table>` : `<p class="from">No playlists in this mix yet.</p>`}
+      ${offers ? `<h3>ADD PLAYLISTS</h3><div id="ploffers">${offers}</div><p><button id="pllink">ADD</button></p>` : ""}`;
+  }
+  $("dlg").innerHTML = `<button class="close" id="x">BACK</button><div class="pl">
+    <div class="kind">${pl.kind === "mix" ? "MIX" : esc(systemName(pl.system)) + " PLAYLIST"}</div><h2>${esc(pl.name)}</h2>
+    ${body}<p class="err" id="plerr"></p>
+    <h3>FLATTENED · ${plural(flat.games, "game")} from ${plural(flat.playlists, "playlist")}</h3>${flatHtml(flat)}
+    <p><a href="/api/playlists/${pl.id}/flat" target="_blank" rel="noopener">The flattened playlist as JSON ↗</a></p>
+    <h3>RENAME OR DELETE</h3><div class="rename"><input type="text" id="plnewname" value="${esc(pl.name)}" maxlength="80">
+      <button id="plrename">RENAME</button><button class="danger" id="pldelete">DELETE</button></div></div>`;
+  $("x").onclick = () => playlistsView();
+  const edit = async (path, change) => {
+    try { await plApi(`/api/playlists/${pl.id}/${path}`, change); playlistView(pl.id); } catch (error) { showError(error); }
+  };
+  $("dlg").querySelector(".pl").addEventListener("click", (event) => {
+    const drop = event.target.closest("[data-drop]"), unlink = event.target.closest("[data-unlink]");
+    if (drop) edit("games", { remove: [drop.dataset.drop] });
+    if (unlink) edit("children", { remove: [Number(unlink.dataset.unlink)] });
+  });
+  if ($("plpick")) $("plpick").onclick = () => startPicking(pl);
+  if ($("pllink")) $("pllink").onclick = () => {
+    const ids = [...$("ploffers").querySelectorAll("input:checked")].map((box) => Number(box.value));
+    if (ids.length) edit("children", { add: ids });
+  };
+  $("plrename").onclick = () => edit("rename", { name: $("plnewname").value });
+  $("pldelete").onclick = async () => {
+    if (!confirm(`Delete the playlist ${pl.name}? Its games stay in the catalog.`)) return;
+    try { await plApi(`/api/playlists/${pl.id}/delete`, {}); playlistsView(); } catch (error) { showError(error); }
+  };
+  if (!$("dlg").open) $("dlg").showModal();
+}
+
+function flatHtml(flat) {
+  const systems = Object.entries(flat.systems).map(([sys, entries]) =>
+    `<h4>${esc(systemName(sys))} · ${plural(Object.keys(entries).length, "game")}</h4>` +
+    Object.values(entries).map((entry) => `<div>${esc(entry.title)} <span class="from">from ${entry.from.map(esc).join(", ")}</span></div>`).join(""));
+  const missing = flat.missing.length ? `<h4>NO LONGER IN THE CATALOG · ${flat.missing.length}</h4>` +
+    flat.missing.map((entry) => `<div class="from">${esc(entry.id)} (${esc(systemName(entry.system))}), from ${entry.from.map(esc).join(", ")}</div>`).join("") : "";
+  return `<div class="flat">${systems.join("") || `<span class="from">Nothing in it yet.</span>`}${missing}</div>`;
+}
+
+// Pick mode: the grid shows only the playlist's system; a click puts a game in or takes it out.
+function startPicking(pl) {
+  picking = pl;
+  pickedIds = new Set(pl.games);
+  pickShow = "all";
+  state.system = pl.system;
+  chips();
+  $("dlg").close();
+  document.body.classList.add("picking");
+  $("pickbar").hidden = false;
+  pickBar();
+  render();
+}
+function pickBar() {
+  const notIn = matches.filter((game) => !pickedIds.has(game.id)).length, alreadyIn = matches.length - notIn;
+  const show = [["all", "ALL"], ["in", "IN IT"], ["out", "NOT IN IT"]].map(([key, label]) =>
+    `<span class="chip ${pickShow === key ? "on" : ""}" data-show="${key}">${label}</span>`).join("");
+  $("pickbar").innerHTML = `<span title="Click a game, or Space on it, to add or remove it. Arrow keys move; a letter jumps.">
+    Picking for <b>${esc(picking.name)}</b> (${esc(systemName(picking.system))}): <b>${plural(pickedIds.size, "game")}</b></span>${show}
+    ${notIn ? `<button data-bulk="add">ADD ALL ${notIn} SHOWN</button>` : ""}
+    ${alreadyIn ? `<button data-bulk="remove">REMOVE ALL ${alreadyIn} SHOWN</button>` : ""}<span class="gap"></span><button data-done>DONE</button>`;
+}
+$("pickbar").addEventListener("click", async (event) => {
+  const show = event.target.closest("[data-show]"), bulk = event.target.closest("[data-bulk]");
+  if (event.target.closest("[data-done]")) { stopPicking(); return; }
+  if (show) { pickShow = show.dataset.show; render(); return; }
+  if (!bulk) return;
+  const adding = bulk.dataset.bulk === "add";
+  const ids = matches.filter((game) => pickedIds.has(game.id) !== adding).map((game) => game.id);
+  if (ids.length > BULK_CONFIRM && !confirm(`${adding ? "Add" : "Remove"} ${ids.length} games ${adding ? "to" : "from"} ${picking.name}?`)) return;
+  try {
+    picking = await plApi(`/api/playlists/${picking.id}/games`, adding ? { add: ids } : { remove: ids });
+  } catch (error) { alert(error.message); return; }
+  pickedIds = new Set(picking.games);
+  render();
+});
+function stopPicking() {
+  const id = picking.id;
+  picking = null;
+  document.body.classList.remove("picking");
+  $("pickbar").hidden = true;
+  render();
+  playlistView(id);
+}
+async function togglePick(id) {
+  const leaving = pickedIds.has(id);
+  try {
+    picking = await plApi(`/api/playlists/${picking.id}/games`, leaving ? { remove: [id] } : { add: [id] });
+  } catch (error) { alert(error.message); return; }
+  pickedIds = new Set(picking.games);
+  // In IN IT or NOT IN IT the game no longer belongs on the grid; in ALL it stays, marked or not.
+  if (pickShow === "all") {
+    $("grid").querySelector(`[data-id="${CSS.escape(id)}"]`)?.classList.toggle("in", pickedIds.has(id));
+    pickBar();
+  } else {
+    const kept = window.scrollY;
+    render();
+    window.scrollTo(0, kept);
+  }
+}
+
+// Big collections (the user, 2026-12-19: "help me get through the list of games quick"): an A-Z rail when
+// sorted A-Z, a letter typed on the grid jumps to it, the arrow keys move along it, and smaller cards.
+const RAIL_MIN = 60;  // fewer games than this fit a screen or two: no rail
+const LETTERS = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+// By the title's first character, as A-Z sorts it: "#" for digits and the rest.
+const letterOf = (game) => { const first = game.title.normalize("NFD")[0]?.toUpperCase() || "#";
+  return first >= "A" && first <= "Z" ? first : "#"; };
+function rail() {
+  const on = state.sort === "title" && matches.length >= RAIL_MIN;
+  $("rail").hidden = !on;
+  document.body.classList.toggle("railed", on);
+  if (!on) return;
+  const first = {};
+  matches.forEach((game, index) => { const letter = letterOf(game); if (!(letter in first)) first[letter] = index; });
+  $("rail").innerHTML = LETTERS.map((letter) => `<button data-at="${first[letter] ?? ""}" ${letter in first ? "" : "disabled"}>${letter}</button>`).join("");
+}
+function jumpTo(index) {
+  while (shown <= index && shown < matches.length) more();
+  const target = $("grid").children[index];
+  if (!target) return;
+  target.scrollIntoView({ block: "start" });
+  target.focus({ preventScroll: true });
+}
+function jumpToLetter(letter) {
+  const index = matches.findIndex((game) => letterOf(game) === letter);
+  if (index >= 0) jumpTo(index);
+}
+$("rail").addEventListener("click", (event) => { const button = event.target.closest("button:not(:disabled)"); if (button) jumpTo(Number(button.dataset.at)); });
+function gridColumns() { return getComputedStyle($("grid")).gridTemplateColumns.split(" ").length; }
+document.addEventListener("keydown", (event) => {
+  if ($("dlg").open || event.ctrlKey || event.metaKey || event.altKey || event.target.closest("input, select, textarea")) return;
+  const current = event.target.closest?.(".card");
+  const steps = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -gridColumns(), ArrowDown: gridColumns() };
+  if (current && event.key in steps) {
+    event.preventDefault();
+    const index = [...$("grid").children].indexOf(current) + steps[event.key];
+    if (index >= 0 && index < matches.length) jumpTo(index);
+  } else if (current && event.key === " ") {
+    event.preventDefault();
+    choose(current.dataset.id);
+  } else if (/^[a-z0-9]$/i.test(event.key) && state.sort === "title") {
+    jumpToLetter(/[0-9]/.test(event.key) ? "#" : event.key.toUpperCase());
+  }
+});
+function setDense(dense) {
+  document.body.classList.toggle("dense", dense);
+  $("dense").textContent = dense ? "LARGE CARDS" : "SMALL CARDS";
+  localStorage.setItem("dense", dense ? "1" : "");
+}
+$("dense").addEventListener("click", () => setDense(!document.body.classList.contains("dense")));
+setDense(localStorage.getItem("dense") === "1");
+// The sticky header's height, so a jump lands below it.
+new ResizeObserver(() => document.documentElement.style.setProperty("--head", `${document.querySelector("header").offsetHeight + 8}px`))
+  .observe(document.querySelector("header"));
+
+// A game's details: its system's playlists, ticked when the game is in them.
+async function gamePlaylists(game) {
+  const box = $("gpl");
+  try { await loadLists(); } catch { box.textContent = "The playlists aren't answering."; return; }
+  if ($("gpl") !== box) return;  // the dialog moved on
+  const mine = lists.filter((pl) => pl.kind === "system" && pl.system === game.system);
+  if (!mine.length) { box.innerHTML = `<span class="sub">No ${esc(systemName(game.system))} playlists yet.</span> <button id="gplnew">PLAYLISTS</button>`;
+    $("gplnew").onclick = () => playlistsView(); return; }
+  box.innerHTML = mine.map((pl) => `<label><input type="checkbox" value="${pl.id}" ${pl.games.includes(game.id) ? "checked" : ""}> ${esc(pl.name)}</label>`).join("");
+  box.onchange = async (event) => {
+    const tick = event.target;
+    tick.disabled = true;
+    try {
+      await plApi(`/api/playlists/${tick.value}/games`, tick.checked ? { add: [game.id] } : { remove: [game.id] });
+    } catch (error) { tick.checked = !tick.checked; alert(error.message); }
+    tick.disabled = false;
+  };
+}
+
 // A click outside the box closes it: the backdrop's clicks land on the dialog itself. Only when the
 // press began outside too, so selecting text in it and letting go past its edge doesn't close it.
 function outside(e) {
@@ -479,8 +800,10 @@ $("systems").addEventListener("click", (e) => {
   const c = e.target.closest(".chip"); if (!c) return;
   state.system = c.dataset.s; chips(); render();
 });
-$("grid").addEventListener("click", (e) => { const c = e.target.closest(".card"); if (c) open(c.dataset.id); });
-$("grid").addEventListener("keydown", (e) => { if (e.key === "Enter") { const c = e.target.closest(".card"); if (c) open(c.dataset.id); } });
+const choose = (id) => (picking ? togglePick(id) : open(id));
+$("grid").addEventListener("click", (e) => { const c = e.target.closest(".card"); if (c) choose(c.dataset.id); });
+$("grid").addEventListener("keydown", (e) => { if (e.key === "Enter") { const c = e.target.closest(".card"); if (c) choose(c.dataset.id); } });
+$("lists").addEventListener("click", () => playlistsView());
 $("more").addEventListener("click", more);
 new IntersectionObserver((es) => { if (es[0].isIntersecting && !$("more").hidden) more(); }).observe($("more"));
 load();
