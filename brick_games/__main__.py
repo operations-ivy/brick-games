@@ -3,7 +3,8 @@
     ROMS_ROOT   scan: the ROM tree, read-only (default /roms)
     DATA        the catalog, the art cache and the manual cache, on NVMe (default /data)
     LIBRARY     the media library on the drive (library.py; default /library):
-                the scan writes it, the web app only reads it
+                the scan writes it, the web app only reads it; the saves
+                service keeps saves and playlists (playlists.py) in it
     MANUAL_CACHE_MB
                 web: the manual cache's size (cache.py; default 2048)
     PORT        web: the page and /metrics (default 8080); saves: 8081

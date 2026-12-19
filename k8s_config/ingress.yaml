@@ -18,6 +18,13 @@ spec:
           service:
             name: brick-games-saves
             port: {number: 80}
+      # Playlists (playlists.py): kept by the saves service, which writes the library.
+      - path: /api/playlists
+        pathType: Prefix
+        backend:
+          service:
+            name: brick-games-saves
+            port: {number: 80}
       - path: /
         pathType: Prefix
         backend:

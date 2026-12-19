@@ -165,6 +165,46 @@ devices play each system (brick-k8s-config#108).
     LAN only and without a login, like the page.
   - Metrics: `games_saves_events_total{type,outcome}`, `games_saves_conflicts`,
     `games_saves_games`, `games_saves_last_sync_timestamp_seconds{device}`.
+- **Playlists** (the user, 2026-12-19; alpha in 0.12.0: the UI and the
+  storage; loading them onto a handheld comes later). PLAYLISTS in the
+  header. A **system playlist** holds one system's games; a **mix** holds
+  playlists: any number of one system's, and other mixes, as deep as wanted,
+  never itself (the page greys out a playlist that holds the mix, and the
+  API refuses it, 409). A playlist a mix holds can't be deleted until it's
+  taken out (409): that's the user's call, never a side effect.
+  - **Picking** happens on the catalog's own grid: PICK in a system
+    playlist shows only its system; a click (or Space) adds or removes a
+    game, and every filter still works, so "ADD ALL n SHOWN" after a genre
+    or rating filter adds them all at once (more than 50 asks first). ALL /
+    IN IT / NOT IN IT in the pick bar. For the big collections (the user:
+    "help me get through the list of games quick"): an A-Z rail when sorted
+    A-Z, a letter typed on the grid jumps to it, the arrow keys move, and
+    SMALL CARDS fits about twice as many (kept in the browser). A game's
+    details tick it in or out of its system's playlists.
+  - **Flattened**, any playlist is a dictionary of dictionaries,
+    `{system: {game_id: {title, files, discs, from}}}`: each game once,
+    however many playlists under it hold it, `from` naming them. A game the
+    catalog no longer has (its ROMs pruned) is listed under `missing`, not
+    loaded. `/api/playlists/<id>/flat`; the API is in `saves_web.py`'s
+    docstring.
+  - **Stored** in SQLite by the saves service (the one pod that writes the
+    library): `/srv/extra/brick-games/playlists/playlists.db`. The nightly
+    `extra-cold-copy` (02:15) copies the library to ssd1, but a database
+    copied mid-write can be torn, and rsync overwrites last night's copy, so
+    the service writes a consistent copy each day (`VACUUM INTO`) to
+    `playlists/snapshots/playlists-<date>.db`, keeping 30: the cold copy
+    always holds whole ones. To restore, stop the saves service and copy a
+    snapshot over `playlists.db`.
+  - Metrics: `games_playlists{kind}`, `games_playlist_games`,
+    `games_playlist_links`, `games_playlist_db_bytes`,
+    `games_playlist_edits_total{action,result}` (create, rename, delete,
+    games, children; ok, invalid, refused, missing),
+    `games_playlist_items_total{what,change}`,
+    `games_playlist_flatten_seconds`,
+    `games_playlist_flattened_games_total{result}` (found, missing),
+    `games_playlist_snapshots_total{result}` (made, exists, error),
+    `games_playlist_last_snapshot_timestamp_seconds`,
+    `games_playlist_snapshot_bytes`.
 - **The game details** close with CLOSE, Escape, or a click outside them.
 
 A scan that can't reach a source still lists every game and the art and
