@@ -390,6 +390,8 @@ def scan_system(root: Path, media: Path, lib: Path, system: dict, fbneo: tuple[d
                                       "with_manual": sum(1 for g in games if "manual" in g),
                                       "with_guide": sum(1 for g in games if "guides" in g)}
     for game in games:
+        if system.get("arcade"):  # the parent set: the one zip a handheld needs (playlist_sync.py)
+            game["set"] = game["key"]
         del game["key"], game["source_name"]
         game["files"] = [str(f.relative_to(root)) for f in game["files"]]
     log.info("system scanned", system=system["id"], files=len(files), games=len(games))

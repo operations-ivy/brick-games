@@ -514,7 +514,7 @@ async function reader(g) {
 // Playlists (playlists.py, the saves service behind /api/playlists). A system playlist holds one system's
 // games, picked on the grid; a mix holds playlists (any number of one system's, other mixes), never itself.
 // Flattened, any playlist is {system: {game id: {...}}}, each game once.
-let lists = [], picking = null, pickedIds = new Set(), pickShow = "all";
+let lists = [], handhelds = {}, picking = null, pickedIds = new Set(), pickShow = "all";
 const BULK_CONFIRM = 50;  // adding or removing more than this many at once asks first
 async function plApi(path, body) {
   const answer = await fetch(path, body === undefined ? {} : { method: "POST", body: JSON.stringify(body) });
@@ -523,8 +523,30 @@ async function plApi(path, body) {
   return reply;
 }
 async function loadLists() {
-  lists = (await plApi("/api/playlists")).playlists;
+  const [all, held] = await Promise.all([plApi("/api/playlists"), plApi("/api/playlists/devices").catch(() => ({ devices: {} }))]);
+  lists = all.playlists;
+  handhelds = held.devices;
   return lists;
+}
+// The handhelds (brick-games#43): the playlist each should hold, and what its last load or dry run did.
+// Loading is on the laptop, by hand for now (the user, 2026-12-19): playlist_sync.py, a dry run first.
+function handheldsHtml() {
+  const entries = Object.entries(handhelds);
+  if (!entries.length) return "";
+  const options = (current) => `<option value="">No playlist</option>` + lists.map((pl) =>
+    `<option value="${pl.id}" ${pl.id === current ? "selected" : ""}>${esc(pl.name)} (${esc(kindName(pl))})</option>`).join("");
+  const rows = entries.map(([device, held]) => {
+    const load = held.last_load, counts = load?.report?.counts;
+    const last = !load ? "never loaded" : `${load.applied ? "loaded" : "dry run"} ${when(load.at)}: ${load.applied ? "copied" : "would copy"}
+      ${plural(load.report.copied_games.length, "game")}, ${load.applied ? "deleted" : "would delete"} ${plural(load.report.deleted_games.length, "game")},
+      ${counts.games_on_device} of ${counts.games_listed} on it${load.result !== "ok" ? ` · <span class="err">${esc(load.result)}</span>` : ""}`;
+    const stale = load && held.playlist !== load.playlist ? " · not loaded since the playlist changed" : "";
+    return `<tr><td>${esc(held.name)}</td><td><select data-device="${esc(device)}">${options(held.playlist)}</select></td>
+      <td class="from">${last}${stale}</td></tr>`;
+  }).join("");
+  return `<h3>HANDHELDS</h3><p class="from">A handheld's playlist is the only games on it once loaded; movies and TV stay.
+    Load from the laptop: <code>python3 brick_games/playlist_sync.py --device &lt;device&gt;</code> (a dry run), then with <code>--apply</code>.</p>
+    <table id="plheld">${rows}</table>`;
 }
 const listById = (id) => lists.find((pl) => pl.id === id);
 const systemName = (id) => cat.bySystem[id]?.name || id;
@@ -549,12 +571,20 @@ async function playlistsView() {
   const rows = lists.map((pl) => `<tr class="row" data-pl="${pl.id}"><td>${esc(pl.name)}</td><td class="kind">${esc(kindName(pl))}</td>
       <td>${contents(pl)}</td><td class="from">${pl.parents.length ? "in " + pl.parents.map((id) => esc(listById(id)?.name)).join(", ") : ""}</td></tr>`).join("");
   $("dlg").innerHTML = `<button class="close" id="x">CLOSE</button><div class="pl"><h2>PLAYLISTS</h2>
-    ${lists.length ? `<table>${rows}</table>` : `<p class="from">No playlists yet.</p>`}
+    ${lists.length ? `<table id="plrows">${rows}</table>` : `<p class="from">No playlists yet.</p>`}
+    ${handheldsHtml()}
     <h3>NEW PLAYLIST</h3><div class="new"><input type="text" id="plname" placeholder="Name, e.g. SNES RPGs" maxlength="80">
       <select id="plsys"><option value="">A mix of playlists</option>${systems}</select><button id="plmake">CREATE</button></div>
     <p class="err" id="plerr"></p></div>`;
   $("x").onclick = () => $("dlg").close();
-  $("dlg").querySelector("table")?.addEventListener("click", (event) => {
+  $("plheld")?.addEventListener("change", async (event) => {
+    const pick = event.target.closest("[data-device]"); if (!pick) return;
+    try {
+      await plApi(`/api/playlists/devices/${pick.dataset.device}`, { playlist: pick.value ? Number(pick.value) : null });
+      playlistsView();
+    } catch (error) { showError(error); }
+  });
+  $("plrows")?.addEventListener("click", (event) => {
     const row = event.target.closest("[data-pl]"); if (row) playlistView(Number(row.dataset.pl));
   });
   $("plmake").onclick = async () => {
@@ -601,6 +631,7 @@ async function playlistView(id) {
   }
   $("dlg").innerHTML = `<button class="close" id="x">BACK</button><div class="pl">
     <div class="kind">${pl.kind === "mix" ? "MIX" : esc(systemName(pl.system)) + " PLAYLIST"}</div><h2>${esc(pl.name)}</h2>
+    ${heldBy(pl.id)}
     ${body}<p class="err" id="plerr"></p>
     <h3>FLATTENED · ${plural(flat.games, "game")} from ${plural(flat.playlists, "playlist")}</h3>${flatHtml(flat)}
     <p><a href="/api/playlists/${pl.id}/flat" target="_blank" rel="noopener">The flattened playlist as JSON ↗</a></p>
@@ -626,6 +657,11 @@ async function playlistView(id) {
     try { await plApi(`/api/playlists/${pl.id}/delete`, {}); playlistsView(); } catch (error) { showError(error); }
   };
   if (!$("dlg").open) $("dlg").showModal();
+}
+
+function heldBy(id) {
+  const names = Object.values(handhelds).filter((held) => held.playlist === id).map((held) => held.name);
+  return names.length ? `<p class="from">The playlist for ${names.map(esc).join(", ")}: its games are the only games there once loaded.</p>` : "";
 }
 
 function flatHtml(flat) {
