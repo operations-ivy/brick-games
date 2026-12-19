@@ -130,7 +130,7 @@ def test_playlists_persist_across_a_restart(tmp_path):
     system_list(first, "SNES", "snes", METROID)
     first.close()
     again = playlists.Store(tmp_path)
-    assert [(p["name"], p["games"]) for p in again.all()] == [("SNES", [METROID])]
+    assert [(playlist["name"], playlist["games"]) for playlist in again.all()] == [("SNES", [METROID])]
     again.close()
 
 
@@ -154,19 +154,20 @@ def test_one_snapshot_a_day_and_only_the_newest_kept(store, monkeypatch):
 
 @pytest.fixture
 def base(tmp_path):
-    data, lib = tmp_path / "data", tmp_path / "library"
+    data, library = tmp_path / "data", tmp_path / "library"
     data.mkdir()
-    lib.mkdir()
+    library.mkdir()
     (data / "catalog.json").write_text(json.dumps({"games": list(GAMES.values()), "systems": []}))
-    svc = saves_web.Service(data, lib, saves.MemoryLog())
-    svc.start()
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), type("H", (saves_web.Handler,), {"service": svc}))
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{srv.server_address[1]}"
-    srv.shutdown()
-    srv.server_close()
-    svc.stop.set()
-    svc.playlists.close()
+    service = saves_web.Service(data, library, saves.MemoryLog())
+    service.start()
+    handler = type("PlaylistsHandler", (saves_web.Handler,), {"service": service})
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+    server.server_close()
+    service.stop.set()
+    service.playlists.close()
 
 
 def call(base, path, body=None):
@@ -189,7 +190,7 @@ def test_the_api_builds_and_flattens_a_mix(base):
     call(base, f"/api/playlists/{mix['id']}/rename", {"name": "Road trip"})
 
     listed = call(base, "/api/playlists")["playlists"]
-    assert [(p["name"], p["parents"]) for p in listed] == [("Road trip", []), ("SNES", [mix["id"]])]
+    assert [(playlist["name"], playlist["parents"]) for playlist in listed] == [("Road trip", []), ("SNES", [mix["id"]])]
     flat = call(base, f"/api/playlists/{mix['id']}/flat")
     assert set(flat["systems"]["snes"]) == {METROID, CHRONO}
 
@@ -208,8 +209,8 @@ def sample(name, **labels):
 
 
 def test_every_edit_flatten_and_snapshot_is_counted(base):
-    before_ok, before_refused = sample("games_playlist_edits_total", action="create", result="ok"), \
-        sample("games_playlist_edits_total", action="delete", result="refused")
+    before_ok = sample("games_playlist_edits_total", action="create", result="ok")
+    before_refused = sample("games_playlist_edits_total", action="delete", result="refused")
     before_added = sample("games_playlist_items_total", what="games", change="add")
     before_flattens = sample("games_playlist_flatten_seconds_count")
     before_found = sample("games_playlist_flattened_games_total", result="found")

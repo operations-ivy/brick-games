@@ -84,8 +84,8 @@ class Store:
     """The playlists' database. One connection, shared by the service's request
     threads behind a lock: edits are a few a week, reads are small."""
 
-    def __init__(self, lib: Path) -> None:
-        self.folder = lib / FOLDER
+    def __init__(self, library: Path) -> None:
+        self.folder = library / FOLDER
         self.folder.mkdir(parents=True, exist_ok=True)
         self.path = self.folder / DB_FILE
         self._lock = threading.Lock()
@@ -114,12 +114,9 @@ class Store:
     def get(self, playlist_id: int) -> dict:
         with self._lock:
             row = self._row(playlist_id)
-            games = [r[0] for r in self._db.execute(
-                "SELECT game FROM playlist_game WHERE playlist = ? ORDER BY added, game", (playlist_id,))]
-            children = [r[0] for r in self._db.execute(
-                "SELECT child FROM playlist_child WHERE parent = ? ORDER BY added", (playlist_id,))]
-            parents = [r[0] for r in self._db.execute(
-                "SELECT parent FROM playlist_child WHERE child = ? ORDER BY parent", (playlist_id,))]
+            games = self._column("SELECT game FROM playlist_game WHERE playlist = ? ORDER BY added, game", playlist_id)
+            children = self._column("SELECT child FROM playlist_child WHERE parent = ? ORDER BY added", playlist_id)
+            parents = self._column("SELECT parent FROM playlist_child WHERE child = ? ORDER BY parent", playlist_id)
         return _entry(row, games, children, parents)
 
     def flatten(self, playlist_id: int, games: dict[str, dict]) -> dict:
@@ -188,9 +185,9 @@ class Store:
         call, never a side effect."""
         with self._lock:
             self._row(playlist_id)
-            mixes = [r[0] for r in self._db.execute(
+            mixes = self._column(
                 """SELECT playlist.name FROM playlist_child JOIN playlist ON playlist.id = playlist_child.parent
-                   WHERE playlist_child.child = ? ORDER BY playlist.name""", (playlist_id,))]
+                   WHERE playlist_child.child = ? ORDER BY playlist.name""", playlist_id)
             if mixes:
                 raise Refused(f"still in {', '.join(mixes)}: take it out of those first")
             self._db.execute("DELETE FROM playlist WHERE id = ?", (playlist_id,))
@@ -278,6 +275,10 @@ class Store:
         """Whether `target` is `start` or anywhere under it."""
         return self._db.execute(UNDER + "SELECT 1 FROM under WHERE id = :target",
                                 {"root": start, "target": target}).fetchone() is not None
+
+    def _column(self, sql: str, *params: object) -> list:
+        """The first column of every row a query gives."""
+        return [row[0] for row in self._db.execute(sql, params)]
 
     def _group(self, sql: str) -> dict[int, list]:
         out: dict[int, list] = {}

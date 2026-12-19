@@ -154,9 +154,9 @@ class Service:
         while not self.stop.is_set():
             try:
                 made = self.playlists.snapshot()
-            except Exception as e:  # noqa: BLE001 - a snapshot never stops the service
+            except Exception as error:  # noqa: BLE001 - a snapshot never stops the service
                 PLAYLIST_SNAPSHOTS.labels("error").inc()
-                log.warning("playlists snapshot failed", error=f"{type(e).__name__}: {e}")
+                log.warning("playlists snapshot failed", error=repr(error), exc_info=True)
             else:
                 PLAYLIST_SNAPSHOTS.labels("made" if made else "exists").inc()
                 if made:
@@ -169,11 +169,11 @@ class Service:
 
     def playlist_gauges(self) -> None:
         every = self.playlists.all()
-        kinds = [p["kind"] for p in every]
+        kinds = [playlist["kind"] for playlist in every]
         for kind in (playlists.SYSTEM, playlists.MIX):
             PLAYLISTS.labels(kind).set(kinds.count(kind))
-        PLAYLIST_GAMES.set(sum(len(p["games"]) for p in every))
-        PLAYLIST_LINKS.set(sum(len(p["children"]) for p in every))
+        PLAYLIST_GAMES.set(sum(len(playlist["games"]) for playlist in every))
+        PLAYLIST_LINKS.set(sum(len(playlist["children"]) for playlist in every))
         PLAYLIST_DB.set(self.playlists.path.stat().st_size)
 
     def flatten(self, playlist_id: int) -> dict:
@@ -279,12 +279,12 @@ class Handler(BaseHTTPRequestHandler):
     def _dispatch(self, route) -> None:
         try:
             route()
-        except (BadRequest, playlists.Invalid) as e:
-            self._json(400, {"error": str(e)})
-        except playlists.Refused as e:
-            self._json(409, {"error": str(e)})
-        except LookupError as e:
-            self._json(404, {"error": str(e).strip("'")})
+        except (BadRequest, playlists.Invalid) as error:
+            self._json(400, {"error": str(error)})
+        except playlists.Refused as error:
+            self._json(409, {"error": str(error)})
+        except LookupError as error:
+            self._json(404, {"error": str(error).strip("'")})
 
     def _get(self, path: str, q: dict[str, str]) -> None:
         if path in ("/health", "/ready"):
@@ -296,12 +296,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, self._summary())
         elif path == "/api/playlists":
             self._json(200, {"playlists": self.service.playlists.all()})
-        elif (m := PLAYLIST.match(path)) and m["what"] in (None, "flat"):
-            playlist_id = int(m["id"])
-            if m["what"] == "flat":
-                self._json(200, self.service.flatten(playlist_id))
-            else:
-                self._json(200, self.service.playlists.get(playlist_id))
+        elif (route := PLAYLIST.match(path)) and route["what"] in (None, "flat"):
+            self._json(200, self._playlist_get(route))
         elif path == "/api/saves/config":
             self._json(200, self.service.config[self._device(q)])
         elif path == "/api/saves/agent.py":
@@ -366,27 +362,42 @@ class Handler(BaseHTTPRequestHandler):
         return edit
 
     @staticmethod
-    def _ids(edit: dict, key: str, kind: type) -> list:
+    def _game_ids(edit: dict, key: str) -> list[str]:
         ids = edit.get(key, [])
-        if not isinstance(ids, list) or not all(isinstance(i, kind) and not isinstance(i, bool) for i in ids):
-            raise BadRequest(f"{key} is a list of {'game ids' if kind is str else 'playlist ids'}")
+        if not isinstance(ids, list) or not all(isinstance(item, str) for item in ids):
+            raise BadRequest(f"{key} is a list of game ids")
         return ids
+
+    @staticmethod
+    def _playlist_ids(edit: dict, key: str) -> list[int]:
+        ids = edit.get(key, [])
+        # bool is an int to isinstance: true isn't playlist 1
+        if not isinstance(ids, list) or not all(type(item) is int for item in ids):
+            raise BadRequest(f"{key} is a list of playlist ids")
+        return ids
+
+    def _playlist_get(self, route: re.Match) -> dict:
+        playlist_id = int(route["id"])
+        if route["what"] == "flat":
+            return self.service.flatten(playlist_id)
+        return self.service.playlists.get(playlist_id)
+
+    @staticmethod
+    def _outcome(error: Exception) -> str:
+        """An edit's result for games_playlist_edits_total."""
+        if isinstance(error, playlists.Refused):
+            return "refused"
+        return "missing" if isinstance(error, LookupError) else "invalid"
 
     def _counted_playlist_post(self, path: str) -> dict:
         """A playlist edit, counted by action and result (games_playlist_edits_total)."""
-        m = PLAYLIST.match(path)
-        action = "create" if path == "/api/playlists" else (m["what"] if m and m["what"] else "unknown")
+        route = PLAYLIST.match(path)
+        action = "create" if path == "/api/playlists" else (route and route["what"]) or "unknown"
         try:
             edit = self._edit(self._body(MAX_PLAYLIST_EDIT))
-            answer = self._playlist_post(path, edit)
-        except (BadRequest, playlists.Invalid):
-            PLAYLIST_EDITS.labels(action, "invalid").inc()
-            raise
-        except playlists.Refused:
-            PLAYLIST_EDITS.labels(action, "refused").inc()
-            raise
-        except LookupError:
-            PLAYLIST_EDITS.labels(action, "missing").inc()
+            answer = self._playlist_post(path, route, edit)
+        except (BadRequest, playlists.Invalid, playlists.Refused, LookupError) as error:
+            PLAYLIST_EDITS.labels(action, self._outcome(error)).inc()
             raise
         PLAYLIST_EDITS.labels(action, "ok").inc()
         if action in ("games", "children"):
@@ -396,18 +407,17 @@ class Handler(BaseHTTPRequestHandler):
         log.info("playlist edited", action=action, playlist=answer.get("id", answer.get("deleted")))
         return answer
 
-    def _playlist_post(self, path: str, edit: dict) -> dict:
+    def _playlist_post(self, path: str, route: re.Match | None, edit: dict) -> dict:
         store = self.service.playlists
         if path == "/api/playlists":
             system = edit.get("system")
             if edit.get("kind") == playlists.SYSTEM and system not in self._systems():
                 raise BadRequest("no such system in the catalog")
             return store.create(edit.get("name"), edit.get("kind"), system)
-        m = PLAYLIST.match(path)
-        if not m or m["what"] in (None, "flat"):
+        if not route or route["what"] in (None, "flat"):
             raise LookupError("not found")
-        playlist_id = int(m["id"])
-        match m["what"]:
+        playlist_id = int(route["id"])
+        match route["what"]:
             case "rename":
                 return store.rename(playlist_id, edit.get("name"))
             case "delete":
@@ -415,10 +425,11 @@ class Handler(BaseHTTPRequestHandler):
                 return {"deleted": playlist_id}
             case "games":
                 games = self.service.catalog.games()
-                return store.edit_games(playlist_id, self._ids(edit, "add", str), self._ids(edit, "remove", str),
+                return store.edit_games(playlist_id, self._game_ids(edit, "add"), self._game_ids(edit, "remove"),
                                         lambda game_id: games.get(game_id, {}).get("system"))
             case _:
-                return store.edit_children(playlist_id, self._ids(edit, "add", int), self._ids(edit, "remove", int))
+                return store.edit_children(playlist_id, self._playlist_ids(edit, "add"),
+                                           self._playlist_ids(edit, "remove"))
 
     def _systems(self) -> set[str]:
         return {game["system"] for game in self.service.catalog.games().values()}
