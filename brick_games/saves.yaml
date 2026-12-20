@@ -23,6 +23,10 @@
 #           plays it in Flycast: brick-games#20)
 #   roms:   folders whose ROM names a new save takes (a device's names can
 #           differ from brick2000's); without it, the catalog's names
+#   rom_root, rom_folders: where a playlist is loaded (playlist_sync.py,
+#           brick-games#43): rom_folders maps a catalog system to its folder
+#           under rom_root. Only a device with both takes a playlist; only
+#           files directly in those folders are ever copied or deleted.
 #
 # Checked 2026-11-21: brick9000 (RetroArch, sort_savefiles off: one flat
 # folder; PCSX-ReARMed's PS1 cards are .srm there too) and the Retroid
@@ -102,3 +106,30 @@ devices:
     skip: [dreamcast, n64, nds]
     roms:
       - "/storage/6135-6334/ROMs"
+    # Playlist loading (playlist_sync.py, brick-games#43): rom_folders maps a
+    # catalog system to its folder under rom_root; a system left out is never
+    # managed (not listed, pruned or loaded). nds is omitted on purpose so the
+    # DS library stays by hand rather than being pruned to a playlist (the
+    # user, 2026-12-19, "skip DS"). pcecd has no folder on the card yet.
+    rom_root: "/storage/6135-6334/ROMs"
+    rom_folders:
+      nes: NES
+      snes: SNES
+      gb: GB
+      gba: GBA
+      n64: N64
+      gc: GameCube
+      wii: Wii
+      megadrive: Genesis
+      gamegear: GameGear
+      sega32x: Sega32X
+      segacd: SegaCD
+      saturn: Saturn
+      dreamcast: Dreamcast
+      pce: PCEngine
+      psx: PS1
+      ps2: PS2
+      psp: PSP
+      neogeo: NeoGeo
+      arcade: FBA
+      dos: DOS

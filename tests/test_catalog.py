@@ -174,6 +174,7 @@ def test_scan_groups_games_fetches_art_and_writes_the_catalog(tmp_path, offline)
     # a clone grouped under its parent, and the BIOS left out
     sf2 = by_title["Street Fighter II"]
     assert sorted(Path(f).name for f in sf2["files"]) == ["sf2.zip", "sf2ua.zip"]
+    assert sf2["set"] == "sf2" and "set" not in by_title["Shenmue"]  # the parent: the zip a handheld gets
     assert "neogeo" not in json.dumps(cat["games"])
     assert stats.per_system["snes"] == {"files": 2, "games": 1, "with_box_art": 1, "with_rating": 1,
                                         "with_manual": 1, "with_guide": 1}

@@ -195,6 +195,37 @@ devices play each system (brick-k8s-config#108).
     `playlists/snapshots/playlists-<date>.db`, keeping 30: the cold copy
     always holds whole ones. To restore, stop the saves service and copy a
     snapshot over `playlists.db`.
+  - **Onto a handheld** (brick-games#43, 0.13.0). PLAYLISTS > HANDHELDS
+    gives each handheld one playlist: saves.yaml's devices with `rom_root`
+    and `rom_folders` (one folder per system), only the RG476H so far (the
+    Retroid went to the nephew). The user's rule (2026-12-19): once
+    loaded, **the playlist's games are the only games on the device; movies
+    and TV stay**. A playlist a device holds can't be deleted (409).
+    `brick_games/playlist_sync.py` loads it from the laptop, over adb, from
+    the games share (`/mnt/brick/games/roms`), standard library only:
+
+    ```sh
+    python3 brick_games/playlist_sync.py --device rg476h           # a dry run: what it would do
+    python3 brick_games/playlist_sync.py --device rg476h --apply   # do it
+    ```
+
+    By hand for now (the user: manual first); rg476h-autosync runs only
+    saves and movies. **What it touches:** only files directly in the
+    device's ROM folders, and of those only files it can tie to a catalog
+    game by name, as the saves agent ties saves: a game not in the playlist
+    is deleted, with a .cue's or .gdi's tracks. A file it can't tie to a game
+    (a BIOS such as `neogeo.zip`) is kept and listed; subfolders (DOSBox
+    Pure's saves) are never entered; nothing outside the ROM folders is
+    touched. **One copy per game**: the catalog folds regions, revisions and
+    formats, so it picks a sound dump, verified, USA/World, then Europe,
+    the system's first format, the newest revision; every disc of that copy;
+    an arcade game's parent set (the catalog's `set`). A game already on
+    the device counts whatever copy it is. With `--apply` it deletes first,
+    checks the copies fit (512 MiB left free), then copies each game to
+    `.<name>.part` and renames it, taking back a game's other discs if one
+    fails. Every run, dry or not, is reported to the saves service
+    (`/api/playlists/devices/<device>/loads`, the last 50 kept): the page
+    shows the last one.
   - Metrics: `games_playlists{kind}`, `games_playlist_games`,
     `games_playlist_links`, `games_playlist_db_bytes`,
     `games_playlist_edits_total{action,result}` (create, rename, delete,
@@ -204,7 +235,15 @@ devices play each system (brick-k8s-config#108).
     `games_playlist_flattened_games_total{result}` (found, missing),
     `games_playlist_snapshots_total{result}` (made, exists, error),
     `games_playlist_last_snapshot_timestamp_seconds`,
-    `games_playlist_snapshot_bytes`.
+    `games_playlist_snapshot_bytes`; for the handhelds,
+    `games_playlist_device_assigned{device}`,
+    `games_playlist_device_loads_total{device,mode,result}` (apply or
+    dry_run; ok, partial, failed),
+    `games_playlist_device_files_total{device,action}` and
+    `games_playlist_device_bytes_total{device,action}` (copied, deleted,
+    failed), `games_playlist_device_games{device,state}` (listed,
+    on_device, missing), `games_playlist_device_unknown_files{device}`,
+    `games_playlist_device_last_load_timestamp_seconds{device}`.
 - **The game details** close with CLOSE, Escape, or a click outside them.
 
 A scan that can't reach a source still lists every game and the art and

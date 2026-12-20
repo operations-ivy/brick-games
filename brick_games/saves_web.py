@@ -25,7 +25,14 @@ Playlists (playlists.py), behind games.brick.nozdormu.cloud/api/playlists:
     POST /api/playlists/<id>/games      {"add": [game ids], "remove": [...]}: a system playlist's games
     POST /api/playlists/<id>/children   {"add": [playlist ids], "remove": [...]}: a mix's playlists
     POST /api/playlists/<id>/rename     {"name"}
-    POST /api/playlists/<id>/delete     refused (409) while a mix holds it
+    POST /api/playlists/<id>/delete     refused (409) while a mix or a device holds it
+
+Handhelds (brick-games#43; saves.yaml's devices with `rom_folders`):
+
+    GET  /api/playlists/devices                    each one's playlist and last load
+    POST /api/playlists/devices/<device>           {"playlist": <id> or null}: what it should hold
+    GET  /api/playlists/devices/<device>/loads     its loads and dry runs, newest first
+    POST /api/playlists/devices/<device>/loads     a load's report, from playlist_sync.py
 
 Each of a game's calls takes `track=slot10` for its state slot 10 (an upload
 also `core=`, the core that made it); without it, the in-game save.
@@ -58,6 +65,10 @@ log = brick_observe.get_logger(__name__)
 CONFIG_FILE = Path(__file__).with_name("saves.yaml")
 AGENT_FILE = Path(__file__).with_name("saves_agent.py")
 PLAYLIST = re.compile(r"^/api/playlists/(?P<id>[0-9]{1,9})(?:/(?P<what>flat|games|children|rename|delete))?$")
+DEVICE = re.compile(r"^/api/playlists/devices/(?P<device>[a-z0-9_-]{1,40})(?:/(?P<what>loads))?$")
+LOAD_RESULTS = ("ok", "partial", "failed")  # a load's outcome: all done, some files failed, stopped
+LOAD_COUNTS = ("copied", "deleted", "failed", "unknown", "bytes_copied", "bytes_deleted",
+               "games_listed", "games_on_device", "games_missing")
 MAX_PLAYLIST_EDIT = 2**20  # bytes of JSON: a system's every game id is well under this
 SNAPSHOT_EVERY = 3600  # seconds between checks for the day's playlists snapshot
 GAME = re.compile(r"^/api/saves/(?P<game>[0-9a-f]{16})(?:/(?P<what>upload|keep|[0-9a-f]{64}))?$")
@@ -81,6 +92,18 @@ PLAYLIST_SNAPSHOTS = Counter("games_playlist_snapshots_total", "Daily playlist s
                              "(made, exists, error)", ["result"])
 PLAYLIST_LAST_SNAPSHOT = Gauge("games_playlist_last_snapshot_timestamp_seconds", "When the newest playlist "
                                "snapshot was written")
+DEVICE_ASSIGNED = Gauge("games_playlist_device_assigned", "Whether a handheld has a playlist to hold", ["device"])
+DEVICE_LOADS = Counter("games_playlist_device_loads_total", "Playlist loads onto a handheld, by mode "
+                       "(apply, dry_run) and result (ok, partial, failed)", ["device", "mode", "result"])
+DEVICE_FILES = Counter("games_playlist_device_files_total", "Files a load copied, deleted or failed on",
+                       ["device", "action"])
+DEVICE_BYTES = Counter("games_playlist_device_bytes_total", "Bytes a load copied or deleted", ["device", "action"])
+DEVICE_LAST_LOAD = Gauge("games_playlist_device_last_load_timestamp_seconds", "When a playlist was last "
+                         "loaded onto a handheld (not dry runs)", ["device"])
+DEVICE_GAMES = Gauge("games_playlist_device_games", "After the last load: the playlist's games (listed), "
+                     "those on the device, and those that aren't (missing)", ["device", "state"])
+DEVICE_UNKNOWN = Gauge("games_playlist_device_unknown_files", "Files in a handheld's ROM folders the last "
+                       "load couldn't tie to a game, and so kept", ["device"])
 PLAYLIST_SNAPSHOT_BYTES = Gauge("games_playlist_snapshot_bytes", "The newest playlist snapshot's size")
 LAST_SYNC = Gauge("games_saves_last_sync_timestamp_seconds", "When each device's agent last finished", ["device"])
 
@@ -89,6 +112,10 @@ UNKNOWN = {"blank": False, "summary": ""}
 
 
 @functools.lru_cache(maxsize=1024)  # a version never changes: its file is named by its hash
+def _is_plain_int(value: object) -> bool:
+    return type(value) is int  # bool is an int subclass; reject it as an id or count
+
+
 def _describe(system: str, title: str, path: Path) -> dict:
     return save_decode.describe({"system": system, "title": title}, path.read_bytes())
 
@@ -175,6 +202,31 @@ class Service:
         PLAYLIST_GAMES.set(sum(len(playlist["games"]) for playlist in every))
         PLAYLIST_LINKS.set(sum(len(playlist["children"]) for playlist in every))
         PLAYLIST_DB.set(self.playlists.path.stat().st_size)
+        devices = self.playlists.devices()
+        for device in self.handhelds():
+            DEVICE_ASSIGNED.labels(device).set(1 if devices.get(device, {}).get("playlist") else 0)
+
+    def handhelds(self) -> dict[str, dict]:
+        """The devices a playlist can be loaded onto: saves.yaml's with ROM folders."""
+        return {device: cfg for device, cfg in self.config.items() if cfg.get("rom_folders")}
+
+    def record_load(self, device: str, report: dict) -> dict:
+        """A load's report, kept and counted. A dry run changes no counters
+        but the loads': nothing moved."""
+        mode = "apply" if report["applied"] else "dry_run"
+        DEVICE_LOADS.labels(device, mode, report["result"]).inc()
+        counts = report["counts"]
+        if report["applied"]:
+            for action in ("copied", "deleted", "failed"):
+                DEVICE_FILES.labels(device, action).inc(counts[action])
+            DEVICE_BYTES.labels(device, "copied").inc(counts["bytes_copied"])
+            DEVICE_BYTES.labels(device, "deleted").inc(counts["bytes_deleted"])
+            DEVICE_LAST_LOAD.labels(device).set(time.time())
+            for state in ("listed", "on_device", "missing"):
+                DEVICE_GAMES.labels(device, state).set(counts[f"games_{state}"])
+            DEVICE_UNKNOWN.labels(device).set(counts["unknown"])
+        log.info("playlist load", device=device, mode=mode, result=report["result"], **counts)
+        return self.playlists.record_load(device, report["playlist"], report["applied"], report["result"], report)
 
     def flatten(self, playlist_id: int) -> dict:
         with PLAYLIST_FLATTENS.time():
@@ -296,6 +348,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, self._summary())
         elif path == "/api/playlists":
             self._json(200, {"playlists": self.service.playlists.all()})
+        elif path == "/api/playlists/devices":
+            self._json(200, {"devices": self._handhelds()})
+        elif (route := DEVICE.match(path)) and route["what"] == "loads":
+            self._json(200, {"loads": self.service.playlists.loads(self._handheld(route["device"]))})
         elif (route := PLAYLIST.match(path)) and route["what"] in (None, "flat"):
             self._json(200, self._playlist_get(route))
         elif path == "/api/saves/config":
@@ -372,9 +428,39 @@ class Handler(BaseHTTPRequestHandler):
     def _playlist_ids(edit: dict, key: str) -> list[int]:
         ids = edit.get(key, [])
         # bool is an int to isinstance: true isn't playlist 1
-        if not isinstance(ids, list) or not all(type(item) is int for item in ids):
+        if not isinstance(ids, list) or not all(_is_plain_int(item) for item in ids):
             raise BadRequest(f"{key} is a list of playlist ids")
         return ids
+
+    def _handheld(self, device: str) -> str:
+        if device not in self.service.handhelds():
+            raise LookupError("no such handheld: saves.yaml's devices with rom_folders")
+        return device
+
+    def _handhelds(self) -> dict[str, dict]:
+        held = self.service.playlists.devices()
+        empty = {"playlist": None, "assigned": None, "last_load": None}
+        return {device: {"name": cfg["name"], **held.get(device, empty)}
+                for device, cfg in self.service.handhelds().items()}
+
+    @staticmethod
+    def _load_report(edit: dict) -> dict:
+        """A load's report, checked: playlist_sync.py's summary and the lists
+        of what it did (kept for the page)."""
+        counts = edit.get("counts")
+        if not isinstance(counts, dict) or not all(
+                _is_plain_int(counts.get(name)) and counts[name] >= 0 for name in LOAD_COUNTS):
+            raise BadRequest(f"counts needs {', '.join(LOAD_COUNTS)}: whole numbers")
+        if edit.get("result") not in LOAD_RESULTS or not isinstance(edit.get("applied"), bool):
+            raise BadRequest(f"result is {' or '.join(LOAD_RESULTS)}, applied true or false")
+        playlist = edit.get("playlist")
+        if playlist is not None and not _is_plain_int(playlist):
+            raise BadRequest("playlist is a playlist id or null")
+        lists = {name: edit.get(name, []) for name in ("copied_games", "deleted_games", "failures", "unknown_files")}
+        if not all(isinstance(items, list) and all(isinstance(item, str) for item in items) for items in lists.values()):
+            raise BadRequest("copied_games, deleted_games, failures and unknown_files are lists of text")
+        return {"playlist": playlist, "applied": edit["applied"], "result": edit["result"],
+                "counts": {name: counts[name] for name in LOAD_COUNTS}, **lists}
 
     def _playlist_get(self, route: re.Match) -> dict:
         playlist_id = int(route["id"])
@@ -392,7 +478,10 @@ class Handler(BaseHTTPRequestHandler):
     def _counted_playlist_post(self, path: str) -> dict:
         """A playlist edit, counted by action and result (games_playlist_edits_total)."""
         route = PLAYLIST.match(path)
-        action = "create" if path == "/api/playlists" else (route and route["what"]) or "unknown"
+        if device_route := DEVICE.match(path):
+            action = "load" if device_route["what"] else "assign"
+        else:
+            action = "create" if path == "/api/playlists" else (route and route["what"]) or "unknown"
         try:
             edit = self._edit(self._body(MAX_PLAYLIST_EDIT))
             answer = self._playlist_post(path, route, edit)
@@ -414,6 +503,14 @@ class Handler(BaseHTTPRequestHandler):
             if edit.get("kind") == playlists.SYSTEM and system not in self._systems():
                 raise BadRequest("no such system in the catalog")
             return store.create(edit.get("name"), edit.get("kind"), system)
+        if device_route := DEVICE.match(path):
+            handheld = self._handheld(device_route["device"])
+            if device_route["what"] == "loads":
+                return self.service.record_load(handheld, self._load_report(edit))
+            if "playlist" not in edit or (edit["playlist"] is not None and not _is_plain_int(edit["playlist"])):
+                raise BadRequest('send {"playlist": <id>} or {"playlist": null}')
+            store.assign(handheld, edit["playlist"])
+            return self._handhelds()[handheld]
         if not route or route["what"] in (None, "flat"):
             raise LookupError("not found")
         playlist_id = int(route["id"])

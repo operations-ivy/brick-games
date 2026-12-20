@@ -19,6 +19,7 @@ SNAPSHOTS of them. The cold copy then always holds whole ones.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 import time
@@ -32,6 +33,7 @@ DB_FILE = "playlists.db"
 SNAPSHOTS = 30
 SYSTEM, MIX = "system", "mix"
 MAX_NAME = 80
+LOADS_KEPT = 50  # per device: the history of loads the page shows
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS playlist (
@@ -57,6 +59,24 @@ CREATE TABLE IF NOT EXISTS playlist_child (
     CHECK (parent != child)
 );
 CREATE INDEX IF NOT EXISTS playlist_child_by_child ON playlist_child (child);
+-- Which playlist each handheld holds (brick-games#43): its games are the only
+-- games on the device once it's loaded (playlist_sync.py).
+CREATE TABLE IF NOT EXISTS device_playlist (
+    device TEXT PRIMARY KEY,
+    playlist INTEGER NOT NULL REFERENCES playlist(id),
+    assigned REAL NOT NULL
+);
+-- What each load (or dry run) did, as the tool reported it.
+CREATE TABLE IF NOT EXISTS device_load (
+    id INTEGER PRIMARY KEY,
+    device TEXT NOT NULL,
+    playlist INTEGER,
+    at REAL NOT NULL,
+    applied INTEGER NOT NULL,
+    result TEXT NOT NULL,
+    report TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS device_load_by_device ON device_load (device, at);
 """
 
 # Every playlist under one (itself included). UNION, not UNION ALL: a playlist
@@ -190,6 +210,9 @@ class Store:
                    WHERE playlist_child.child = ? ORDER BY playlist.name""", playlist_id)
             if mixes:
                 raise Refused(f"still in {', '.join(mixes)}: take it out of those first")
+            devices = self._column("SELECT device FROM device_playlist WHERE playlist = ? ORDER BY device", playlist_id)
+            if devices:
+                raise Refused(f"{', '.join(devices)} holds it: give the device another playlist first")
             self._db.execute("DELETE FROM playlist WHERE id = ?", (playlist_id,))
 
     def edit_games(self, playlist_id: int, add: Iterable[str], remove: Iterable[str],
@@ -237,6 +260,49 @@ class Store:
                                      [(playlist_id, child) for child in remove])
                 self._touch(playlist_id, now)
         return self.get(playlist_id)
+
+    # Handhelds (brick-games#43)
+
+    def devices(self) -> dict[str, dict]:
+        """device -> its playlist (id and when it was assigned) and its last load."""
+        with self._lock:
+            assigned = {row["device"]: {"playlist": row["playlist"], "assigned": row["assigned"]}
+                        for row in self._db.execute("SELECT * FROM device_playlist")}
+            loads = {row["device"]: _load(row) for row in self._db.execute(
+                """SELECT * FROM device_load WHERE id IN (SELECT max(id) FROM device_load GROUP BY device)""")}
+        return {device: {"playlist": None, "assigned": None, **assigned.get(device, {}), "last_load": loads.get(device)}
+                for device in sorted(assigned.keys() | loads.keys())}
+
+    def assign(self, device: str, playlist_id: int | None) -> None:
+        """Gives a device a playlist (None: none). Nothing on the device
+        changes until the playlist is loaded onto it."""
+        with self._lock:
+            if playlist_id is None:
+                self._db.execute("DELETE FROM device_playlist WHERE device = ?", (device,))
+                return
+            self._row(playlist_id)
+            self._db.execute(
+                """INSERT INTO device_playlist (device, playlist, assigned) VALUES (?, ?, ?)
+                   ON CONFLICT (device) DO UPDATE SET playlist = excluded.playlist, assigned = excluded.assigned""",
+                (device, playlist_id, time.time()))
+
+    def record_load(self, device: str, playlist_id: int | None, applied: bool, result: str, report: dict) -> dict:
+        """Keeps what a load (or a dry run) did; LOADS_KEPT per device."""
+        now = time.time()
+        with self._lock, self._transaction():
+            self._db.execute(
+                "INSERT INTO device_load (device, playlist, at, applied, result, report) VALUES (?, ?, ?, ?, ?, ?)",
+                (device, playlist_id, now, int(applied), result, json.dumps(report)))
+            self._db.execute(
+                """DELETE FROM device_load WHERE device = ? AND id NOT IN
+                   (SELECT id FROM device_load WHERE device = ? ORDER BY id DESC LIMIT ?)""",
+                (device, device, LOADS_KEPT))
+        return {"device": device, "playlist": playlist_id, "at": now, "applied": applied, "result": result}
+
+    def loads(self, device: str) -> list[dict]:
+        with self._lock:
+            return [_load(row) for row in self._db.execute(
+                "SELECT * FROM device_load WHERE device = ? ORDER BY id DESC", (device,))]
 
     # The nightly copy
 
@@ -314,3 +380,8 @@ def _entry(row: sqlite3.Row, games: list[str], children: list[int], parents: lis
     return {"id": row["id"], "name": row["name"], "kind": row["kind"], "system": row["system"],
             "created": row["created"], "updated": row["updated"],
             "games": games, "children": children, "parents": parents}
+
+
+def _load(row: sqlite3.Row) -> dict:
+    return {"playlist": row["playlist"], "at": row["at"], "applied": bool(row["applied"]),
+            "result": row["result"], "report": json.loads(row["report"])}
