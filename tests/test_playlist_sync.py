@@ -144,6 +144,34 @@ def test_the_plan_keeps_the_playlist_and_the_bios_and_deletes_the_rest(share):
     assert the_plan.no_folder == {"gba": 1}  # no GBA folder on this device
 
 
+def test_a_strict_mirror_keeps_one_copy_of_a_game_with_all_its_discs(share):
+    device = FakeDevice({
+        f"{ROOT}/SNES/Super Metroid (U).sfc": b"m",  # USA: the best-ranked copy here, kept
+        f"{ROOT}/SNES/Super Metroid (E).smc": b"e" * 4,  # the same game again: deleted
+        f"{ROOT}/PS1/Final Fantasy VII (USA) (Disc 1).chd": b"1",  # one copy, two discs: both kept
+        f"{ROOT}/PS1/Final Fantasy VII (USA) (Disc 2).chd": b"2",
+    })
+    the_plan = planned(device, share, METROID, FF7)
+    assert the_plan.present == 2 and the_plan.copies == []
+    assert [(entry.title, entry.paths, entry.size) for entry in the_plan.deletes] == [
+        ("Super Metroid (another copy)", [f"{ROOT}/SNES/Super Metroid (E).smc"], 4)]
+
+
+def test_an_arcade_game_keeps_only_its_parent_set():
+    files = [(f"{ROOT}/NeoGeo/2020bb.zip", 1), (f"{ROOT}/NeoGeo/2020bba.zip", 1)]
+    assert playlist_sync.extra_copies(BASEBALL, files, ["zip"]) == [(f"{ROOT}/NeoGeo/2020bba.zip", 1)]
+
+
+def test_copies_tied_but_for_their_names_all_stay():
+    tetris = {"id": "3" * 16, "system": "nes", "title": "Tetris",
+              "files": ["nes/Tetris (BPS).nes", "nes/Tetris (Nintendo).nes", "nes/Tetris (Tengen).nes"]}
+    on_device = [(f"{ROOT}/NES/Tetris (Nintendo).nes", 1), (f"{ROOT}/NES/Tetris (Tengen).nes", 1),
+                 (f"{ROOT}/NES/Tetris (Nintendo) [b1].nes", 1)]
+    assert playlist_sync.extra_copies(tetris, on_device, ["nes"]) == [(f"{ROOT}/NES/Tetris (Nintendo) [b1].nes", 1)]
+    with_bps = [(f"{ROOT}/NES/Tetris (BPS).nes", 1), *on_device]  # the copy a load picks: the others tie it
+    assert playlist_sync.extra_copies(tetris, with_bps, ["nes"]) == [(f"{ROOT}/NES/Tetris (Nintendo) [b1].nes", 1)]
+
+
 def test_a_playlist_game_whose_name_two_games_share_is_never_a_stray(share):
     # the RG476H's backfire.zip (2026-12-20): "backfire" is two arcade games' name, so the
     # match is None; the file is where the game's copy would go, so it's the game's, kept

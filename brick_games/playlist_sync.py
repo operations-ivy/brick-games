@@ -202,7 +202,7 @@ def plan(flat: dict, catalog: dict, games: saves_agent.Games, folders: dict[str,
     by_id = {game["id"]: game for game in catalog["games"]}
     wanted = {game_id: system for system, entries in flat["systems"].items() for game_id in entries}
     result = Plan(listed=len(wanted))
-    held: set[str] = set()
+    held: dict[str, tuple[str, list[tuple[str, int]]]] = {}  # game id -> its system, its files on the device
     strays: list[Delete] = []  # game files tied to no game: deleted, unless a playlist game's copy is one
     for system, files in sorted(device.items()):
         to_delete: dict[str, Delete] = {}
@@ -218,7 +218,7 @@ def plan(flat: dict, catalog: dict, games: saves_agent.Games, folders: dict[str,
             elif game_id is None:  # no game the catalog knows: a strict mirror takes it off too
                 strays.append(Delete(game="", title=name, system=system, paths=[path], size=size))
             elif game_id in wanted:
-                held.add(game_id)
+                held.setdefault(game_id, (system, []))[1].append((path, size))
             else:
                 game = by_id[game_id]
                 entry = to_delete.setdefault(game_id, Delete(game_id, game["title"], system, [], 0))
@@ -245,8 +245,36 @@ def plan(flat: dict, catalog: dict, games: saves_agent.Games, folders: dict[str,
             continue
         result.copies.append(Copy(game_id, game["title"], system, files))
     result.deletes += [stray for stray in strays if stray.paths[0] not in claimed]
+    for game_id, (system, files) in held.items():  # a strict mirror holds each game once
+        if len(files) > 1 and game_id in by_id:
+            extras = extra_copies(by_id[game_id], files, exts.get(system, []))
+            if extras:
+                result.deletes.append(Delete(game_id, f"{by_id[game_id]['title']} (another copy)", system,
+                                             [path for path, _ in extras], sum(size for _, size in extras)))
     result.deletes.sort(key=lambda entry: (entry.system, entry.title.lower()))
     return result
+
+
+def extra_copies(game: dict, files: list[tuple[str, int]], exts: list[str]) -> list[tuple[str, int]]:
+    """A playlist game's files on the device beyond one copy (every disc of
+    it): the copy a load would bring stays (without it, the best-ranked),
+    and so does any copy only its name tells from that one (NES Tetris:
+    BPS, Nintendo and Tengen are three games the catalog folds)."""
+    copies: dict[str, list[tuple[str, int]]] = {}
+    for path, size in files:
+        copies.setdefault(DISC.sub("", posixpath.basename(path)), []).append((path, size))
+    if len(copies) < 2:
+        return []
+    def merit(name: str) -> tuple:  # rank without its last field, the name itself
+        return min(rank(posixpath.basename(path), exts)[:-1] for path, _ in copies[name])
+
+    chosen = {PurePosixPath(rel).name for rel in choose(game, exts)}
+    loaded = [name for name, items in copies.items() if any(posixpath.basename(path) in chosen for path, _ in items)]
+    best = merit(loaded[0]) if loaded else min(merit(name) for name in copies)
+    keep = {name for name in copies if merit(name) == best} | set(loaded)
+    if loaded and game["system"] in ("arcade", "neogeo"):
+        keep = set(loaded)  # sets are short codes, so names tie: the parent set is the game, clones go
+    return [item for name, items in copies.items() if name not in keep for item in items]
 
 
 def protected(name: str) -> bool:
