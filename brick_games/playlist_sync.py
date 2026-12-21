@@ -216,7 +216,7 @@ def plan(flat: dict, catalog: dict, games: saves_agent.Games, folders: dict[str,
             if game_id is None and protected(name):
                 result.unknown.append(path)
             elif game_id is None:  # no game the catalog knows: a strict mirror takes it off too
-                strays.append(Delete("", name, system, [path], size))
+                strays.append(Delete(game="", title=name, system=system, paths=[path], size=size))
             elif game_id in wanted:
                 held.add(game_id)
             else:
@@ -252,6 +252,7 @@ def plan(flat: dict, catalog: dict, games: saves_agent.Games, folders: dict[str,
 def protected(name: str) -> bool:
     """A BIOS or device set: kept whatever the playlist says."""
     stem = PurePosixPath(name).stem.lower()
+    # startswith: a second copy is "neogeo (2).zip"
     return stem in DEVICE_SETS or "bios" in stem or stem.startswith("neogeo")
 
 

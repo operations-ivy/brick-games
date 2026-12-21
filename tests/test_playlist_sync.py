@@ -147,15 +147,16 @@ def test_the_plan_keeps_the_playlist_and_the_bios_and_deletes_the_rest(share):
 def test_a_playlist_game_whose_name_two_games_share_is_never_a_stray(share):
     # the RG476H's backfire.zip (2026-12-20): "backfire" is two arcade games' name, so the
     # match is None; the file is where the game's copy would go, so it's the game's, kept
+    named = {**METROID, "files": ["snes/S/Super Metroid.smc"]}
+    # another game titled the same, so the name "Super Metroid" matches two games
     shadow = {"id": "2" * 16, "system": "snes", "title": "Super Metroid", "files": ["snes/Other.smc"]}
-    catalog = {**CATALOG, "games": [*CATALOG["games"], shadow]}
+    catalog = {**CATALOG, "games": [named if game is METROID else game for game in CATALOG["games"]] + [shadow]}
+    games = saves_agent.Games(catalog)
     (share / "snes/Other.smc").write_bytes(b"o")
     device = FakeDevice({f"{ROOT}/SNES/Super Metroid.smc": b"m"})
-    named = {**METROID, "files": ["snes/S/Super Metroid.smc"]}
-    catalog["games"] = [named if game is METROID else game for game in catalog["games"]]
     on_device = {system: device.files(folder) for system, folder in FOLDERS.items()}
-    the_plan = playlist_sync.plan(flat_of(named), catalog, saves_agent.Games(catalog), FOLDERS, on_device, share)
-    assert saves_agent.Games(catalog).match("Super Metroid", "snes") is None
+    the_plan = playlist_sync.plan(flat_of(named), catalog, games, FOLDERS, on_device, share)
+    assert games.match("Super Metroid", "snes") is None
     assert the_plan.deletes == [] and the_plan.copies == [] and the_plan.present == 1
 
 
