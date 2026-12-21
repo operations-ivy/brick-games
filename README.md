@@ -229,7 +229,12 @@ devices play each system (brick-k8s-config#108).
     `.<name>.part` and renames it, taking back a game's other discs if one
     fails. Every run, dry or not, is reported to the saves service
     (`/api/playlists/devices/<device>/loads`, the last 50 kept): the page
-    shows the last one.
+    shows the last one. Daijisho's path sync adds games but keeps
+    the deleted ones listed: after a load that deletes, Settings > Library >
+    **Clear all disjointed items** (the tool says so). A playlist game held
+    twice keeps one copy (the one a load brings, else the best-ranked, every
+    disc); copies only their names tell apart all stay (NES Tetris), except
+    an arcade or Neo Geo game, which keeps its parent set.
   - Metrics: `games_playlists{kind}`, `games_playlist_games`,
     `games_playlist_links`, `games_playlist_db_bytes`,
     `games_playlist_edits_total{action,result}` (create, rename, delete,

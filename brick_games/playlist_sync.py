@@ -480,6 +480,8 @@ def sync(server: saves_agent.Server, device: Device, name: str, share: Path, app
                     json.dumps(report(the_plan, playlist, True, result, done, moved)).encode())
     say(f"{result}: copied {moved['copied']} files ({_gib(moved['bytes_copied'])}), "
         f"deleted {moved['deleted']} ({_gib(moved['bytes_deleted'])}), {moved['failed']} games failed")
+    if moved["deleted"]:  # Daijisho's sync adds games but keeps the ones gone (the RG476H, 2026-12-20)
+        say("deleted games stay in Daijisho's lists until Settings > Library > Clear all disjointed items")
     return 0 if result == "ok" else 1
 
 
