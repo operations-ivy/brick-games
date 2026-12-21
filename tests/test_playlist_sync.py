@@ -103,6 +103,14 @@ def test_one_copy_of_each_game(game, chosen):
     assert playlist_sync.choose(game, exts) == chosen
 
 
+@pytest.mark.parametrize(("name", "kept"), [
+    ("neogeo.zip", True), ("neogeo (2).zip", True), ("uni-bios.zip", True), ("PGM.zip", True),
+    ("skns.zip", True), ("gg-bios.zip", True), ("2020bb.zip", False), ("NBA Jam.smc", False),
+])
+def test_protected(name, kept):
+    assert playlist_sync.protected(name) is kept
+
+
 def test_track_names():
     cue = 'FILE "a (Track 1).bin" BINARY\nFILE b.bin BINARY\nFILE "a (Track 1).bin" BINARY\n'
     assert playlist_sync.track_names("x.cue", cue) == ["a (Track 1).bin", "b.bin"]
@@ -110,13 +118,15 @@ def test_track_names():
     assert playlist_sync.track_names("x.gdi", gdi) == ["track01.bin", "track 02.raw", "track03.bin"]
 
 
-def test_the_plan_keeps_the_playlist_deletes_the_rest_and_never_an_unknown_file(share):
+def test_the_plan_keeps_the_playlist_and_the_bios_and_deletes_the_rest(share):
     device = FakeDevice({
         f"{ROOT}/SNES/Super Metroid (U).sfc": b"m",  # the playlist's, under another name: kept
         f"{ROOT}/SNES/Super Mario World.smc": b"x" * 10,  # not in it: deleted
         f"{ROOT}/SNES/Super Mario World.srm": b"save",  # a save beside it: not a game file
         f"{ROOT}/SNES/.Chrono Trigger (U) [!].smc.part": b"half",  # a copy cut short: ignored
         f"{ROOT}/NeoGeo/neogeo.zip": b"bios",  # the BIOS: no game, kept
+        f"{ROOT}/NeoGeo/uni-bios 1.3.zip": b"bios",  # another BIOS: kept
+        f"{ROOT}/SNES/NBA Jam.smc": b"z" * 3,  # no game the catalog knows: a strict mirror deletes it
         f"{ROOT}/NeoGeo/2020bb.zip": b"y" * 5,  # a system the playlist leaves out: deleted
         f"{ROOT}/SNES/saves/Super Mario World.smc": b"deeper",  # a subfolder: never looked in
     })
@@ -128,9 +138,54 @@ def test_the_plan_keeps_the_playlist_deletes_the_rest_and_never_an_unknown_file(
         f"{ROOT}/SNES/Chrono Trigger (U) [!].smc"]
     assert [(entry.title, entry.paths, entry.size) for entry in the_plan.deletes] == [
         ("2020 Super Baseball", [f"{ROOT}/NeoGeo/2020bb.zip"], 5),
+        ("NBA Jam.smc", [f"{ROOT}/SNES/NBA Jam.smc"], 3),
         ("Super Mario World", [f"{ROOT}/SNES/Super Mario World.smc"], 10)]
-    assert the_plan.unknown == [f"{ROOT}/NeoGeo/neogeo.zip"]
+    assert sorted(the_plan.unknown) == [f"{ROOT}/NeoGeo/neogeo.zip", f"{ROOT}/NeoGeo/uni-bios 1.3.zip"]
     assert the_plan.no_folder == {"gba": 1}  # no GBA folder on this device
+
+
+def test_a_strict_mirror_keeps_one_copy_of_a_game_with_all_its_discs(share):
+    device = FakeDevice({
+        f"{ROOT}/SNES/Super Metroid (U).sfc": b"m",  # USA: the best-ranked copy here, kept
+        f"{ROOT}/SNES/Super Metroid (E).smc": b"e" * 4,  # the same game again: deleted
+        f"{ROOT}/PS1/Final Fantasy VII (USA) (Disc 1).chd": b"1",  # one copy, two discs: both kept
+        f"{ROOT}/PS1/Final Fantasy VII (USA) (Disc 2).chd": b"2",
+    })
+    the_plan = planned(device, share, METROID, FF7)
+    assert the_plan.present == 2 and the_plan.copies == []
+    assert [(entry.title, entry.paths, entry.size) for entry in the_plan.deletes] == [
+        ("Super Metroid (another copy)", [f"{ROOT}/SNES/Super Metroid (E).smc"], 4)]
+
+
+def test_an_arcade_game_keeps_only_its_parent_set():
+    files = [(f"{ROOT}/NeoGeo/2020bb.zip", 1), (f"{ROOT}/NeoGeo/2020bba.zip", 1)]
+    assert playlist_sync.extra_copies(BASEBALL, files, ["zip"]) == [(f"{ROOT}/NeoGeo/2020bba.zip", 1)]
+
+
+def test_copies_tied_but_for_their_names_all_stay():
+    tetris = {"id": "3" * 16, "system": "nes", "title": "Tetris",
+              "files": ["nes/Tetris (BPS).nes", "nes/Tetris (Nintendo).nes", "nes/Tetris (Tengen).nes"]}
+    on_device = [(f"{ROOT}/NES/Tetris (Nintendo).nes", 1), (f"{ROOT}/NES/Tetris (Tengen).nes", 1),
+                 (f"{ROOT}/NES/Tetris (Nintendo) [b1].nes", 1)]
+    assert playlist_sync.extra_copies(tetris, on_device, ["nes"]) == [(f"{ROOT}/NES/Tetris (Nintendo) [b1].nes", 1)]
+    with_bps = [(f"{ROOT}/NES/Tetris (BPS).nes", 1), *on_device]  # the copy a load picks: the others tie it
+    assert playlist_sync.extra_copies(tetris, with_bps, ["nes"]) == [(f"{ROOT}/NES/Tetris (Nintendo) [b1].nes", 1)]
+
+
+def test_a_playlist_game_whose_name_two_games_share_is_never_a_stray(share):
+    # the RG476H's backfire.zip (2026-12-20): "backfire" is two arcade games' name, so the
+    # match is None; the file is where the game's copy would go, so it's the game's, kept
+    named = {**METROID, "files": ["snes/S/Super Metroid.smc"]}
+    # another game titled the same, so the name "Super Metroid" matches two games
+    shadow = {"id": "2" * 16, "system": "snes", "title": "Super Metroid", "files": ["snes/Other.smc"]}
+    catalog = {**CATALOG, "games": [named if game is METROID else game for game in CATALOG["games"]] + [shadow]}
+    games = saves_agent.Games(catalog)
+    (share / "snes/Other.smc").write_bytes(b"o")
+    device = FakeDevice({f"{ROOT}/SNES/Super Metroid.smc": b"m"})
+    on_device = {system: device.files(folder) for system, folder in FOLDERS.items()}
+    the_plan = playlist_sync.plan(flat_of(named), catalog, games, FOLDERS, on_device, share)
+    assert games.match("Super Metroid", "snes") is None
+    assert the_plan.deletes == [] and the_plan.copies == [] and the_plan.present == 1
 
 
 def test_a_load_deletes_first_takes_tracks_along_and_copies_a_sheet_with_its_tracks(share):

@@ -211,10 +211,14 @@ devices play each system (brick-k8s-config#108).
 
     By hand for now (the user: manual first); rg476h-autosync runs only
     saves and movies. **What it touches:** only files directly in the
-    device's ROM folders, and of those only files it can tie to a catalog
-    game by name, as the saves agent ties saves: a game not in the playlist
-    is deleted, with a .cue's or .gdi's tracks. A file it can't tie to a game
-    (a BIOS such as `neogeo.zip`) is kept and listed; subfolders (DOSBox
+    device's ROM folders, and of those only game files (the system's
+    extensions), tied to catalog games by name as the saves agent ties
+    saves. A **strict mirror** (the user, 2026-12-20, 0.13.1): a game not in
+    the playlist is deleted, with a .cue's or .gdi's tracks, and so is a game
+    file the catalog doesn't know (a sports game, a homebrew, an arcade set
+    it doesn't list). Only the BIOS and device sets other games need are
+    kept and listed (`protected`: FBNeo's device sets such as `neogeo.zip`,
+    `pgm.zip`, `skns.zip`, and any name with "bios" in it); subfolders (DOSBox
     Pure's saves) are never entered; nothing outside the ROM folders is
     touched. **One copy per game**: the catalog folds regions, revisions and
     formats, so it picks a sound dump, verified, USA/World, then Europe,
@@ -225,7 +229,12 @@ devices play each system (brick-k8s-config#108).
     `.<name>.part` and renames it, taking back a game's other discs if one
     fails. Every run, dry or not, is reported to the saves service
     (`/api/playlists/devices/<device>/loads`, the last 50 kept): the page
-    shows the last one.
+    shows the last one. Daijisho's path sync adds games but keeps
+    the deleted ones listed: after a load that deletes, Settings > Library >
+    **Clear all disjointed items** (the tool says so). A playlist game held
+    twice keeps one copy (the one a load brings, else the best-ranked, every
+    disc); copies only their names tell apart all stay (NES Tetris), except
+    an arcade or Neo Geo game, which keeps its parent set.
   - Metrics: `games_playlists{kind}`, `games_playlist_games`,
     `games_playlist_links`, `games_playlist_db_bytes`,
     `games_playlist_edits_total{action,result}` (create, rename, delete,
