@@ -14,9 +14,12 @@ adb it shares.
 
 What it touches: only files directly in the device's ROM folders
 (saves.yaml's `rom_root` and `rom_folders`, one folder per system), and of
-those only the files it can tie to a game in the catalog. A file it can't
-(a BIOS such as Neo Geo's `neogeo.zip`, anything not from the catalog) is kept
-and listed. Subfolders are never entered (DOSBox Pure's saves are in one),
+those only game files (the system's extensions). It is a strict mirror (the
+user, 2026-12-20): a game file the catalog doesn't know (a sports game the
+catalog leaves out, a homebrew, an arcade set it doesn't list) is deleted
+too, except the BIOS and device sets other games need (`protected`: Neo
+Geo's `neogeo.zip`, PGM's `pgm.zip`, ...), which are kept and listed.
+Subfolders are never entered (DOSBox Pure's saves are in one),
 and nothing outside the ROM folders is touched: not the saves, the states,
 the BIOS folder, the movies or the TV.
 
@@ -71,6 +74,13 @@ REGIONS = [  # best first; a name with no region tag ranks just before Japan
 JAPAN = re.compile(r"\((?:japan|j|jp)\)", re.I)
 REVISION = re.compile(r"\((?:rev\s*([0-9a-z]+)|v([0-9.]+))\)", re.I)
 ROMAN = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6}
+# FinalBurn Neo's BIOS and device sets: games of other names load them, so a
+# strict mirror keeps them though no playlist names them
+DEVICE_SETS = frozenset({
+    "neogeo", "neocd", "neocdz", "pgm", "isgsm", "skns", "decocass", "cchip", "nmk004", "ym2608", "ym2413",
+    "namcoc69", "namcoc70", "namcoc75", "bubsys", "midssio", "qsound", "stvbios", "hng64", "fdsbios",
+    "coleco", "msx", "spectrum", "spec128", "ngp", "channelf", "sg1000",
+})
 TRACKS = (".cue", ".gdi")  # a disc's sheet: the track files it names come with it
 
 
@@ -99,7 +109,7 @@ class Delete:
 class Plan:
     copies: list[Copy] = field(default_factory=list)
     deletes: list[Delete] = field(default_factory=list)
-    unknown: list[str] = field(default_factory=list)  # in a ROM folder, tied to no game: kept
+    unknown: list[str] = field(default_factory=list)  # BIOS and device sets, tied to no game: kept
     no_folder: dict[str, int] = field(default_factory=dict)  # system -> the playlist's games with nowhere to go
     no_source: list[str] = field(default_factory=list)  # games whose files aren't on the share
     present: int = 0  # the playlist's games already on the device
@@ -193,6 +203,7 @@ def plan(flat: dict, catalog: dict, games: saves_agent.Games, folders: dict[str,
     wanted = {game_id: system for system, entries in flat["systems"].items() for game_id in entries}
     result = Plan(listed=len(wanted))
     held: set[str] = set()
+    strays: list[Delete] = []  # game files tied to no game: deleted, unless a playlist game's copy is one
     for system, files in sorted(device.items()):
         to_delete: dict[str, Delete] = {}
         for path, size in files:
@@ -202,8 +213,10 @@ def plan(flat: dict, catalog: dict, games: saves_agent.Games, folders: dict[str,
             if PurePosixPath(name).suffix.lower().lstrip(".") not in exts.get(system, []):
                 continue  # not a game file: a .bin track is the .cue's, saves, pictures
             game_id = games.match(saves_agent.stem_of(name), system)
-            if game_id is None:
+            if game_id is None and protected(name):
                 result.unknown.append(path)
+            elif game_id is None:  # no game the catalog knows: a strict mirror takes it off too
+                strays.append(Delete("", name, system, [path], size))
             elif game_id in wanted:
                 held.add(game_id)
             else:
@@ -211,7 +224,8 @@ def plan(flat: dict, catalog: dict, games: saves_agent.Games, folders: dict[str,
                 entry = to_delete.setdefault(game_id, Delete(game_id, game["title"], system, [], 0))
                 entry.paths.append(path)
                 entry.size += size
-        result.deletes += sorted(to_delete.values(), key=lambda entry: (entry.system, entry.title.lower()))
+        result.deletes += to_delete.values()
+    claimed: set[str] = set()  # device files a playlist game is, by the name its copy would have
     names_on_device = {system: {posixpath.basename(path) for path, _ in files} for system, files in device.items()}
     for game_id, system in sorted(wanted.items(), key=lambda item: (item[1], by_id.get(item[0], {}).get("title", ""))):
         if game_id in held:
@@ -227,9 +241,18 @@ def plan(flat: dict, catalog: dict, games: saves_agent.Games, folders: dict[str,
             continue
         if all(posixpath.basename(dest) in names_on_device.get(system, set()) for _, dest, _ in files):
             result.present += 1  # there under the share's name, if not one the catalog knows it by
+            claimed.update(dest for _, dest, _ in files)
             continue
         result.copies.append(Copy(game_id, game["title"], system, files))
+    result.deletes += [stray for stray in strays if stray.paths[0] not in claimed]
+    result.deletes.sort(key=lambda entry: (entry.system, entry.title.lower()))
     return result
+
+
+def protected(name: str) -> bool:
+    """A BIOS or device set: kept whatever the playlist says."""
+    stem = PurePosixPath(name).stem.lower()
+    return stem in DEVICE_SETS or "bios" in stem or stem.startswith("neogeo")
 
 
 def _sources(game: dict, exts: list[str], share: Path, folder: str) -> list[tuple[Path, str, int]] | None:
@@ -360,7 +383,7 @@ def _gib(size: int) -> str:
 def summary(the_plan: Plan) -> list[str]:
     lines = [f"{the_plan.listed} games in the playlist; {the_plan.present} already on the device",
              f"copy {len(the_plan.copies)} games ({_gib(the_plan.need)})",
-             f"delete {len(the_plan.deletes)} games not in the playlist ({_gib(the_plan.freed)})"]
+             f"delete {len(the_plan.deletes)} games or files not in the playlist ({_gib(the_plan.freed)})"]
     lines += [f"  - {entry.title} ({entry.system})" for entry in the_plan.deletes[:40]]
     if len(the_plan.deletes) > 40:
         lines.append(f"  ... and {len(the_plan.deletes) - 40} more")
@@ -370,7 +393,7 @@ def summary(the_plan: Plan) -> list[str]:
     if the_plan.no_source:
         lines.append(f"not on the share: {', '.join(the_plan.no_source[:10])}")
     if the_plan.unknown:
-        lines.append(f"kept, not tied to a game ({len(the_plan.unknown)}): "
+        lines.append(f"kept, BIOS and device sets ({len(the_plan.unknown)}): "
                      + ", ".join(posixpath.basename(path) for path in the_plan.unknown[:10]))
     return lines
 

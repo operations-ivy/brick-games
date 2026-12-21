@@ -211,10 +211,14 @@ devices play each system (brick-k8s-config#108).
 
     By hand for now (the user: manual first); rg476h-autosync runs only
     saves and movies. **What it touches:** only files directly in the
-    device's ROM folders, and of those only files it can tie to a catalog
-    game by name, as the saves agent ties saves: a game not in the playlist
-    is deleted, with a .cue's or .gdi's tracks. A file it can't tie to a game
-    (a BIOS such as `neogeo.zip`) is kept and listed; subfolders (DOSBox
+    device's ROM folders, and of those only game files (the system's
+    extensions), tied to catalog games by name as the saves agent ties
+    saves. A **strict mirror** (the user, 2026-12-20, 0.13.1): a game not in
+    the playlist is deleted, with a .cue's or .gdi's tracks, and so is a game
+    file the catalog doesn't know (a sports game, a homebrew, an arcade set
+    it doesn't list). Only the BIOS and device sets other games need are
+    kept and listed (`protected`: FBNeo's device sets such as `neogeo.zip`,
+    `pgm.zip`, `skns.zip`, and any name with "bios" in it); subfolders (DOSBox
     Pure's saves) are never entered; nothing outside the ROM folders is
     touched. **One copy per game**: the catalog folds regions, revisions and
     formats, so it picks a sound dump, verified, USA/World, then Europe,
