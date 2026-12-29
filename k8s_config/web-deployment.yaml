@@ -21,7 +21,7 @@ spec:
     spec:
       # bricktop: /srv/extra and the data volume (amd64, tainted; the image is multi-arch).
       nodeSelector:
-        kubernetes.io/hostname: bricktop
+        chuck.io/desktop: "true"
       tolerations:
       - {key: chuck.io/amd64, operator: Equal, value: "true", effect: NoSchedule}
       automountServiceAccountToken: false

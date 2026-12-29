@@ -30,7 +30,7 @@ spec:
           restartPolicy: Never
           # The ROMs (/srv/extra, bricktop) and the data volume are on bricktop.
           nodeSelector:
-            kubernetes.io/hostname: bricktop
+            chuck.io/desktop: "true"
           tolerations:
           - {key: chuck.io/amd64, operator: Equal, value: "true", effect: NoSchedule}
           automountServiceAccountToken: false
