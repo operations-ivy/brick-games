@@ -50,6 +50,7 @@ from typing import BinaryIO
 from urllib.parse import parse_qs
 
 import brick_observe
+import yaml
 from brick_observe import metrics as observe_metrics
 from prometheus_client import Counter
 
@@ -58,6 +59,7 @@ from .cache import ManualCache, Offline
 
 log = brick_observe.get_logger(__name__)
 PAGE_FILE = Path(__file__).parent / "static" / "index.html"
+CONTROLS_FILE = Path(__file__).with_name("controls.yaml")
 MEDIA_PATH = re.compile(r"^/media/(?P<rel>[a-z0-9]+/(?:Named_(?:Boxarts|Titles|Snaps)/[0-9a-f]{16}\.(?P<art>avif|png)"
                         r"|manuals/[0-9a-f]{16}\.(?P<manual>pdf)))$")
 MAX_GUIDE_HITS = 50  # games /api/guides?q= lists at most
@@ -128,6 +130,12 @@ def page_entity() -> Entity:
     # No Last-Modified: a reproducible image build may give every release's
     # file the same mtime, so the ETag alone says whether the page changed.
     return Entity.of(PAGE_FILE.read_bytes())
+
+
+@functools.cache
+def controls_entity() -> Entity:
+    """flatline-1's controls (controls.yaml) for the page's guide."""
+    return Entity.of(json.dumps(yaml.safe_load(CONTROLS_FILE.read_text()), ensure_ascii=False).encode())
 
 
 def accepts_gzip(header: str) -> bool:
@@ -249,6 +257,9 @@ class Handler(BaseHTTPRequestHandler):
     def _page(self, path: str) -> None:
         self._send_entity(page_entity(), "text/html; charset=utf-8", path)
 
+    def _controls(self, path: str) -> None:
+        self._send_entity(controls_entity(), "application/json", path)
+
     def _catalog(self, path: str) -> None:
         try:  # open, not exists() then open: the scan may be renaming a new one in
             entity = self.catalog.get(self.data / "catalog.json")
@@ -360,7 +371,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 ROUTES = {"/": Handler._page, "/api/catalog": Handler._catalog, "/api/guides": Handler._find_guides,
-          "/api/guides/wanted": Handler._wanted,
+          "/api/guides/wanted": Handler._wanted, "/api/controls": Handler._controls,
           "/health": Handler._health, "/ready": Handler._health, "/metrics": Handler._metrics}
 
 

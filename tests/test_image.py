@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = ROOT / "brick_games"
 # Read at run time, not imported.
-DATA_FILES = ("brick_games/systems.yaml", "brick_games/static/index.html")
+DATA_FILES = ("brick_games/systems.yaml", "brick_games/controls.yaml", "brick_games/static/index.html")
 
 
 def copied() -> set[str]:
