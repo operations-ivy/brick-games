@@ -165,6 +165,12 @@ devices play each system (brick-k8s-config#108).
     LAN only and without a login, like the page.
   - Metrics: `games_saves_events_total{type,outcome}`, `games_saves_conflicts`,
     `games_saves_games`, `games_saves_last_sync_timestamp_seconds{device}`.
+- **Batocera controls** (the user, 2027-01-02). The BATOCERA CONTROLS tab
+  (`/#controls`) answers "which buttons do I press?" for flatline-1 and its
+  8BitDo: search by what you want to do or by button, and pick what you're
+  playing to see what works there. The list is `brick_games/controls.yaml`
+  (served as `/api/controls`); its first lines say where each fact was read, to
+  check again when Batocera is updated.
 - **Playlists** (the user, 2026-12-19; alpha in 0.12.0: the UI and the
   storage; loading them onto a handheld comes later). PLAYLISTS in the
   header. A **system playlist** holds one system's games; a **mix** holds

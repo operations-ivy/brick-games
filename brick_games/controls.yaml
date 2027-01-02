@@ -1,0 +1,256 @@
+# flatline-1's controls (Batocera 44, an 8BitDo Pro 3), for the page's BATOCERA CONTROLS tab.
+#
+# Read off the machine on 2027-01-02, so check there when Batocera is updated:
+#   in a game:  /userdata/system/configs/hotkeys.keys says which buttons mean what, and each emulator's
+#               hotkeygen_context (batocera_launch_<name>/emulator.py) says what it listens to
+#   in the menu: batocera-emulationstation's SystemView, ISimpleGameListView, GuiSaveState and Window
+#
+# [NAME] in a text is drawn as that button (`buttons` lists them). Letters are the ones printed on the
+# 8BitDo: A is on the right and B at the bottom.
+#   only:  the emulators an in-game action works in (all of them when left out)
+#   words: more words the search finds it by
+
+buttons: [A, B, X, Y, UP, DOWN, LEFT, RIGHT, L1, R1, L2, R2, L3, R3, START, SELECT, LOGO, RSTICK]
+
+emulators:
+  retroarch:
+    name: Most systems (RetroArch)
+    systems: [NES, SNES, Game Boy and Color, Game Boy Advance, Nintendo 64, Genesis / Mega Drive, Game Gear, Sega 32X,
+              Sega CD, Saturn, Dreamcast, PC Engine and CD, PlayStation, Neo Geo, Arcade, DOS]
+  dolphin: {name: Dolphin, systems: [GameCube, Wii]}
+  ppsspp: {name: PPSSPP, systems: [PSP]}
+  drastic: {name: DraStic, systems: [Nintendo DS]}
+  streamed: {name: Streamed games (Moonlight), systems: [streamed games]}
+
+sections:
+  - title: While you're playing
+    intro: "[LOGO] is the 8BitDo logo (Home) button. Hold it, then press the other button."
+    actions:
+      - do: Leave the game
+        press: "[START] + [SELECT]"
+        words: quit exit close back home stop
+        note: "[LOGO] + [START] does the same. Save first: leaving doesn't save for you."
+      - do: Change the volume
+        press: "[LOGO] + [A], then Vol + or Vol -"
+        words: louder quieter sound mute turn down up
+        note: Opens Batocera's quick panel over the game. The same buttons close it.
+      - do: Open the quick panel
+        press: "[LOGO] + [A]"
+        words: control center overlay record brightness manual temperature
+        note: Volume, screenshots, recording, the game's manual, and Quit game. The same buttons close it.
+      - do: Save your place (save state)
+        press: "[LOGO] + [Y]"
+        only: [retroarch, dolphin, ppsspp, drastic]
+        words: savestate snapshot quick save
+        instead: Use the game's own save.
+      - do: Go back to your saved place (load state)
+        press: "[LOGO] + [X]"
+        only: [retroarch, dolphin, ppsspp, drastic]
+        words: savestate restore quick load reload undo
+        instead: Use the game's own save.
+      - do: Pick another save slot
+        press: "[LOGO] + [UP] or [DOWN]"
+        only: [retroarch, dolphin, ppsspp]
+        words: savestate previous next
+        instead: Not from the pad.
+      - do: Open the emulator's own menu
+        press: "[LOGO] + [B]"
+        only: [retroarch, ppsspp, drastic]
+        words: pause settings options retroarch cheats
+        note: "This also pauses the game. In RetroArch's menu, [B] picks and [A] goes back."
+        instead: There's no menu from the pad.
+      - do: Fast forward
+        press: "hold [LOGO] + [RIGHT]"
+        only: [retroarch, ppsspp, drastic]
+        words: speed skip faster
+        instead: Not from the pad.
+      - do: Rewind
+        press: "hold [LOGO] + [LEFT]"
+        only: [retroarch]
+        words: back undo
+        note: Off until you turn it on for a game or system. See "Turn on rewind" below.
+        instead: Not available.
+      - do: Swap the two DS screens
+        press: "[LOGO] + [L2]"
+        only: [drastic]
+        words: top bottom nintendo
+        instead: Only Nintendo DS games have two screens.
+      - do: Take a screenshot
+        press: "[LOGO] + [L1]"
+        words: picture capture photo
+      - do: Hide or show the border art
+        press: "[LOGO] + [R3]"
+        words: bezel bezels overlay frame decoration sides
+        note: "[R3] is the right stick, pressed in."
+
+  - title: GameCube buttons on the 8BitDo
+    emulators: [dolphin, streamed]
+    actions:
+      - do: GameCube A and B
+        press: "[A] and [B]"
+        only: [dolphin]
+        note: "Streamed games differ: A is [B] and B is [Y]."
+        instead: "Streamed games put A on [B] and B on [Y]."
+      - do: GameCube X and Y
+        press: "[X] and [Y]"
+        only: [dolphin]
+        note: "Streamed games differ: X is [A] and Y is [X]."
+        instead: "Streamed games put X on [A] and Y on [X]."
+      - do: GameCube Z
+        press: "[R1]"
+        words: targeting map
+        note: "[L1] works too, but not in streamed games."
+      - do: GameCube L and R
+        press: "[L2] and [R2]"
+        words: triggers
+      - do: GameCube C-stick
+        press: "[RSTICK]"
+        words: camera right yellow
+
+  - title: Choosing a system
+    actions:
+      - do: Open a system
+        press: "[B]"
+        words: select ok enter
+        note: "In the menu, [B] (bottom) means OK and [A] (right) means back."
+      - do: Move along the systems
+        press: "[LEFT] or [RIGHT]"
+        words: next previous
+      - do: Jump to the next group of systems
+        press: "[L1] or [R1]"
+        words: maker skip faster
+      - do: Search every game
+        press: "[Y]"
+        words: find look title name
+      - do: Go to a random system
+        press: "[X]"
+        words: surprise
+      - do: Open the main menu
+        press: "[START]"
+        words: settings options sound wifi theme controllers
+      - do: Shut down or restart
+        press: "[SELECT], then Shutdown system or Restart system"
+        words: power off turn reboot quit quick access
+      - do: Change the volume in the menu
+        press: "[RSTICK] up or down"
+        words: louder quieter sound
+        note: "Or [START], then Sound settings."
+
+  - title: Choosing a game
+    actions:
+      - do: Start the game
+        press: "[B]"
+        words: launch play open
+      - do: Go back to the systems
+        press: "[A]"
+        words: exit leave
+      - do: Jump down or up the list
+        press: "[R1] or [L1]"
+        words: page scroll faster skip
+      - do: Go to the next or previous system
+        press: "[R2] or [L2]"
+        words: switch
+      - do: Jump to a letter, sort or filter
+        press: "[SELECT]"
+        words: options alphabet order genre view style
+      - do: Search this list
+        press: "[Y]"
+        words: find look title name
+      - do: Pick a random game
+        press: "hold [Y]"
+        words: surprise shuffle
+      - do: Add or remove a favorite
+        press: "hold [X]"
+        words: favourite star heart
+      - do: Show only favorites
+        press: "hold [SELECT]"
+        words: favourite filter star
+        note: The same again shows everything.
+      - do: See this game's save states
+        press: "[X]"
+        words: savestate resume continue slot
+        note: "Only in systems that have them. [L3] (the left stick, pressed in) does the same."
+      - do: Open this game's options
+        press: "hold [B]"
+        words: settings manual advanced shader emulator core
+
+  - title: In the save state list
+    actions:
+      - do: Start from this save state
+        press: "[B]"
+        words: load resume launch
+      - do: Copy it to a free slot
+        press: "[X]"
+        words: duplicate backup keep
+      - do: Delete it
+        press: "[Y]"
+        words: remove erase
+        note: It asks first.
+      - do: Close the list
+        press: "[A]"
+        words: back
+
+  - title: When the screensaver is playing a game's video
+    actions:
+      - do: Play the game it's showing
+        press: "[START]"
+        words: launch
+      - do: Skip to another video
+        press: "[RIGHT] or [SELECT]"
+        words: next
+      - do: Go back to the menu
+        press: any other button
+        words: wake stop
+
+  - title: Step by step
+    actions:
+      - do: Use cheats
+        only: [retroarch]
+        words: codes infinite lives game genie gameshark
+        instead: These steps are for RetroArch systems.
+        steps:
+          - "In the game, press [LOGO] + [B]."
+          - Open Cheats, then Load Cheat File (Replace), and pick the system and your game.
+          - Turn on the cheats you want, then choose Apply Changes.
+          - "Press [LOGO] + [B] to go back to the game."
+      - do: Change discs
+        only: [retroarch]
+        words: disk swap cd playstation saturn second
+        instead: These steps are for RetroArch systems.
+        steps:
+          - "In the game, press [LOGO] + [B]."
+          - Open Disc Control and choose Eject Disc.
+          - Set Current Disc Index to the new disc, then choose Insert Disc.
+      - do: Turn on rewind
+        only: [retroarch]
+        words: back undo enable
+        instead: These steps are for RetroArch systems.
+        steps:
+          - "In the game list, hold [B] on the game."
+          - Open Advanced game options and turn on Rewind. It can slow down the heavier systems.
+          - "In the game, hold [LOGO] + [LEFT]."
+      - do: Save when you leave and carry on next time
+        only: [retroarch]
+        words: autosave auto automatic resume continue
+        instead: These steps are for RetroArch systems.
+        steps:
+          - "In the game list, hold [B] on the game."
+          - Open Advanced game options and turn on Auto save/load on game launch.
+      - do: Play a Wii game that wants a Wii Remote
+        only: [dolphin]
+        words: wiimote nunchuk pointer motion controller not working
+        instead: These steps are for Wii games.
+        steps:
+          - "In the Wii list, hold [B] on the game."
+          - Open Advanced game options, then Wii controllers.
+          - Turn on Emulate Wiimote.
+      - do: Read the game's manual
+        words: instructions help pdf booklet controls
+        steps:
+          - "In the game list, hold [B] on the game."
+          - Choose View game manual. It's there when the game has one.
+      - do: Pair another controller
+        words: bluetooth 8bitdo second player two connect
+        steps:
+          - "In the menu, press [START] and open Controller & Bluetooth settings."
+          - Choose Pair Bluetooth pads automatically, then put the controller in pairing mode.

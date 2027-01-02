@@ -170,6 +170,27 @@
   .pl .tile .label { font-size: 11px; padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pl .tile button { position: absolute; top: 3px; right: 3px; padding: 0 5px; font-size: 12px; background: var(--void);
                      color: var(--red); border-color: var(--red); }
+  /* Batocera controls (controls.yaml, behind /api/controls): a view of its own in place of the grid */
+  #guide { max-width: 980px; margin: 0 auto; padding: 6px 16px 60px; }
+  body.guide :is(.controls, #systems, #rail, #pickbar, #dense, main) { display: none !important; }
+  .elsewhere.on { color: var(--void); background: var(--cyan); border-color: var(--cyan); }
+  .ask { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 10px; }
+  .okback { border: 1px solid var(--amber); border-radius: 8px; padding: 10px 14px; line-height: 2; margin: 0 0 6px; }
+  #guide h2 { font-size: 20px; color: var(--magenta); margin: 26px 0 4px; }
+  #guide .intro { margin: 0 0 8px; line-height: 2; }
+  .act { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 18px; align-items: center;
+         border-top: 1px solid var(--edge); padding: 8px 0; }
+  .act .do { font-size: 17px; line-height: 1.3; }
+  #guide .note { text-align: left; padding: 0; margin: 0; color: var(--slate); font-size: 15px; }
+  .act .note, .act .steps { grid-column: 1 / -1; margin: 0; line-height: 1.7; }
+  .act .steps { padding-left: 26px; color: var(--text); }
+  .act.cant .do { color: var(--dim); }
+  .act.cant .press { color: var(--amber); }
+  @media (max-width: 640px) { .act { grid-template-columns: 1fr; } }
+  .btn { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; line-height: 1.2; vertical-align: middle;
+         border: 1px solid var(--cyan); border-radius: 6px; padding: 3px 8px; color: var(--cyan); background: var(--panel); font-size: 15px; }
+  .btn svg { width: 20px; height: 20px; fill: var(--edge); }
+  .btn svg .lit { fill: var(--cyan); }
 </style>
 </head>
 <body>
@@ -178,6 +199,7 @@
     <button class="alert" id="clash" hidden></button>
     <button class="elsewhere" id="dense" title="Smaller cards: more games on the screen">SMALL CARDS</button>
     <button class="elsewhere" id="lists" title="Playlists of games for the handhelds">PLAYLISTS</button>
+    <a class="elsewhere" id="howto" href="#controls" title="Which buttons do what on flatline-1">BATOCERA CONTROLS</a>
     <a class="elsewhere" href="https://presto.brick.nozdormu.cloud/media/devices"
        title="Which movies and shows the handhelds and brick9000 hold">MEDIA PICKS</a></div>
   <div class="controls">
@@ -202,6 +224,13 @@
   <div class="empty" id="empty" hidden>No games match.</div>
   <button class="more" id="more" hidden>MORE</button>
 </main>
+<section id="guide" hidden>
+  <div class="ask">
+    <input type="search" id="ask" placeholder="What do you want to do? e.g. save, cheats, volume, quit" autocomplete="off" aria-label="What do you want to do?">
+    <select id="playing" aria-label="What are you playing?"><option value="">Any system</option></select>
+  </div>
+  <div id="answers">loading…</div>
+</section>
 <div id="rail" hidden></div>
 <div id="pickbar" hidden></div>
 <dialog id="dlg"></dialog>
@@ -325,7 +354,7 @@ function render() {
   shown = 0;
   $("grid").innerHTML = "";
   more();
-  $("count").textContent = `${matches.length} of ${cat.games.length} games · ${cat.systems.length} systems`;
+  if (!inGuide()) $("count").textContent = `${matches.length} of ${cat.games.length} games · ${cat.systems.length} systems`;
   $("empty").hidden = matches.length > 0;
   rail();
   if (picking) pickBar();
@@ -764,7 +793,7 @@ function jumpToLetter(letter) {
 $("rail").addEventListener("click", (event) => { const button = event.target.closest("button:not(:disabled)"); if (button) jumpTo(Number(button.dataset.at)); });
 function gridColumns() { return getComputedStyle($("grid")).gridTemplateColumns.split(" ").length; }
 document.addEventListener("keydown", (event) => {
-  if ($("dlg").open || event.ctrlKey || event.metaKey || event.altKey || event.target.closest("input, select, textarea")) return;
+  if (inGuide() || $("dlg").open || event.ctrlKey || event.metaKey || event.altKey || event.target.closest("input, select, textarea")) return;
   const current = event.target.closest?.(".card");
   const steps = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -gridColumns(), ArrowDown: gridColumns() };
   if (current && event.key in steps) {
@@ -825,9 +854,88 @@ function readHash() {
   chips();
 }
 function writeHash() {
+  if (inGuide()) return;  // #controls is the guide's own address
   const p = new URLSearchParams(Object.entries(state).filter(([k, v]) => v && !(k === "sort" && v === "title")));
   history.replaceState(null, "", p.toString() ? "#" + p : location.pathname);
 }
+
+// Batocera controls: "what do you want to do?" first, then what to press. controls.yaml holds the list;
+// [NAME] in its texts is a button. With a system picked, an action its emulator lacks says what to do instead.
+const inGuide = () => location.hash === "#controls";
+let pad = null, gamesTitle = "";
+// Where a button sits, lit up: the four face buttons, or the four ways of the D-pad.
+const FACE = { X: [10, 4], A: [16, 10], B: [10, 16], Y: [4, 10] };
+const WAYS = { UP: [7, 1], RIGHT: [13, 7], DOWN: [7, 13], LEFT: [1, 7] };
+const BUTTON_NAMES = { LOGO: "Logo", START: "Start", SELECT: "Select", RSTICK: "Right stick",
+                       UP: "Up", DOWN: "Down", LEFT: "Left", RIGHT: "Right" };
+function button(name) {
+  let picture = "";
+  if (name in FACE) {
+    picture = Object.entries(FACE).map(([key, [x, y]]) => `<circle cx="${x}" cy="${y}" r="3.4" class="${key === name ? "lit" : ""}"/>`).join("");
+  } else if (name in WAYS) {
+    picture = `<rect x="7" y="7" width="6" height="6"/>` + Object.entries(WAYS).map(([key, [x, y]]) =>
+      `<rect x="${x}" y="${y}" width="6" height="6" class="${key === name ? "lit" : ""}"/>`).join("");
+  }
+  return `<span class="btn">${picture && `<svg viewBox="0 0 20 20" aria-hidden="true">${picture}</svg>`}${esc(BUTTON_NAMES[name] || name)}</span>`;
+}
+const withButtons = (text) => esc(text).replace(/\[([A-Z0-9]+)\]/g, (_, name) => button(name));
+const plainText = (text) => (text || "").replace(/\[([A-Z0-9]+)\]/g, (_, name) => BUTTON_NAMES[name] || name);
+
+function actionHtml(action, emulator) {
+  const cant = emulator && action.only && !action.only.includes(emulator);
+  const systems = (has) => esc(Object.keys(pad.emulators).filter((id) => action.only.includes(id) === has)
+    .flatMap((id) => pad.emulators[id].systems).join(", "));
+  // The shorter list: RetroArch is most systems.
+  const limits = emulator || !action.only ? "" : action.only.includes("retroarch") ? `Not in: ${systems(false)}.` : `Only in: ${systems(true)}.`;
+  const press = cant ? withButtons(action.instead) : action.press ? withButtons(action.press) : "";
+  const note = cant ? "" : [action.note && withButtons(action.note), limits].filter(Boolean).join(" ");
+  const steps = !cant && action.steps ? `<ol class="steps">${action.steps.map((step) => `<li>${withButtons(step)}</li>`).join("")}</ol>` : "";
+  return `<div class="act${cant ? " cant" : ""}"><div class="do">${esc(action.do)}</div><div class="press">${press}</div>
+    ${steps}${note ? `<p class="note">${note}</p>` : ""}</div>`;
+}
+function answers() {
+  if (!pad) return;
+  const words = $("ask").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const emulator = $("playing").value.split("/")[0];
+  const found = (action) => {
+    const hay = [action.do, action.words, action.press, action.note, ...(action.steps || [])].map(plainText).join(" ").toLowerCase();
+    return words.every((word) => hay.includes(word));
+  };
+  const html = pad.sections.filter((section) => !emulator || !section.emulators || section.emulators.includes(emulator)).map((section) => {
+    const actions = section.actions.filter(found);
+    return actions.length ? `<h2>${esc(section.title)}</h2>${section.intro ? `<p class="intro">${withButtons(section.intro)}</p>` : ""}
+      ${actions.map((action) => actionHtml(action, emulator)).join("")}` : "";
+  }).join("");
+  $("answers").innerHTML = `<p class="okback">In the menus, ${button("B")} (bottom) means OK and ${button("A")} (right) means back.</p>` +
+    (html || `<p class="note">Nothing matches. Try one word, such as save, sound or disc, or a button, such as L2.</p>`);
+}
+async function showGuide() {
+  const on = inGuide();
+  if (on && !document.body.classList.contains("guide")) gamesTitle = $("count").textContent;
+  document.body.classList.toggle("guide", on);
+  $("guide").hidden = !on;
+  $("howto").textContent = on ? "BACK TO GAMES" : "BATOCERA CONTROLS";
+  $("howto").href = on ? "#" : "#controls";
+  $("howto").classList.toggle("on", on);
+  if (!on) { if (cat) render(); else $("count").textContent = gamesTitle; return; }
+  if ($("dlg").open) $("dlg").close();
+  $("count").textContent = "flatline-1, with the 8BitDo";
+  window.scrollTo(0, 0);
+  if (!pad) {
+    try {
+      const answer = await fetch("/api/controls");
+      if (!answer.ok) throw new Error(answer.status);
+      pad = await answer.json();
+    } catch { $("answers").textContent = "The controls didn't load. Reload the page to try again."; return; }
+    $("playing").insertAdjacentHTML("beforeend", Object.entries(pad.emulators).map(([id, emulator]) =>
+      emulator.systems.map((system) => `<option value="${esc(id)}/${esc(system)}">I'm playing: ${esc(system)}</option>`).join("")).join(""));
+  }
+  answers();
+  if (matchMedia("(hover: hover)").matches) $("ask").focus();  // no keyboard popping up on a phone
+}
+$("ask").addEventListener("input", answers);
+$("playing").addEventListener("change", answers);
+addEventListener("hashchange", showGuide);
 
 let timer;
 $("q").addEventListener("input", (e) => { clearTimeout(timer); timer = setTimeout(() => { state.q = e.target.value; render(); }, 120); });
@@ -842,6 +950,7 @@ $("grid").addEventListener("keydown", (e) => { if (e.key === "Enter") { const c 
 $("lists").addEventListener("click", () => playlistsView());
 $("more").addEventListener("click", more);
 new IntersectionObserver((es) => { if (es[0].isIntersecting && !$("more").hidden) more(); }).observe($("more"));
+if (inGuide()) showGuide();
 load();
 </script>
 </body>
